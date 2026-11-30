@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import card, chart_card, chart_scripts, kpi, range_form, row, section_title, site_header, stat_card, sync_footer, toggle_group %}
+{% from "_macros.html" import card, chart_card, chart_scripts, kpi, range_form, row, section_title, site_header, stat_card, sync_footer, table_card, toggle_group %}
 {% block body %}
 {{ site_header('views.index') }}
 
@@ -12,7 +12,7 @@
     {{ range_form('views.index', months, range_from, range_to, 'Letzte %d Monate' % default_months, is_default) }}
 
     <div class="grid grid-cols-2 gap-4 md:grid-cols-5">
-      {% for column in kpis %}{{ kpi(column, selection.total.get(column.key)) }}{% endfor %}
+      {% for k in kpis %}{{ kpi(k) }}{% endfor %}
     </div>
 
     <div class="space-y-2">
@@ -22,10 +22,7 @@
       <p class="text-sm text-slate-500">Basis: {{ stats_basis }}</p>
     </div>
 
-    {# Scroll inside an inner wrapper so the panel's corner decoration stays fixed #}
-    <div class="panel overflow-hidden rounded-lg border border-slate-200 bg-white">
-      <div class="overflow-x-auto">
-      <table class="min-w-full text-sm">
+    {% call table_card() %}
         <thead class="bg-slate-100 text-slate-600">
           <tr>
             <th rowspan="2" class="p-2 text-left font-medium">Monat</th>
@@ -47,9 +44,7 @@
         <tfoot class="bg-slate-50 font-semibold">
           {{ row('Summe', selection.total, groups) }}
         </tfoot>
-      </table>
-      </div>
-    </div>
+    {% endcall %}
   </section>
 
   <section class="space-y-4">

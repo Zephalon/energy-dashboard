@@ -2,7 +2,7 @@
   const source = document.getElementById("chart-data");
   if (!source || !window.Chart || !window.chartTheme) return;
 
-  const { token, alpha, format, glow, tooltip, mount } = window.chartTheme;
+  const { token, alpha, format, tooltip, ringPoints, mount } = window.chartTheme;
   const { views, default: initial } = JSON.parse(source.textContent);
   const FORMATS = {
     kwh: { scale: 1, digits: 0 },
@@ -17,7 +17,8 @@
   const render = mount(() => {
     const fill = Number(token("--chart-fill-opacity"));
     const { labels, charts } = views[view];
-    const pointRadius = labels.length > DENSE ? 0 : 4;
+    const pointRadius = labels.length > DENSE ? 0 : 3;
+    const points = ringPoints();
 
     return [...canvases].map((canvas) => {
       const chart = charts[Number(canvas.dataset.chart)];
@@ -28,7 +29,6 @@
 
       return new Chart(canvas, {
         type: chart.stacked ? "bar" : "line",
-        plugins: [glow],
         data: {
           labels,
           datasets: chart.series.map((s) => {
@@ -38,8 +38,7 @@
               data: s.values.map((v) => (v === null ? null : v * scale)),
               backgroundColor: alpha(color, fill),
               borderColor: color,
-              borderWidth: chart.stacked ? Number(fill < 1) : 3, // outline translucent bars only
-              tension: 0.3,
+              ...(chart.stacked ? { borderWidth: Number(fill < 1) } : points), // outline translucent bars only
               pointRadius,
               pointHoverRadius: 4,
               spanGaps: false,

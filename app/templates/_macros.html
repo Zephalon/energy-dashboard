@@ -1,36 +1,20 @@
+{# Castle line icon; keep the paths in sync with static/favicon.svg #}
+{% macro logo() %}
+<svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+  <path class="logo-wall" d="M4 28V6h3v3h2V6h3v8h2v-3h4v3h2V6h3v3h2V6h3v22z"/>
+  <path class="logo-gate" d="M13 28v-6a3 3 0 0 1 6 0v6z"/>
+</svg>
+{% endmacro %}
+
 {% macro brand() %}
-<h1 class="brand text-lg font-semibold" data-text="Energie-Dashboard">Energie-Dashboard</h1>
+<h1 class="brand text-lg font-semibold">{{ logo() }}{{ app_title }}</h1>
 {% endmacro %}
 
-{% macro theme_toggle() %}
-<button type="button" data-theme-toggle aria-pressed="false" class="theme-toggle text-sm text-slate-500 hover:text-slate-800">
-  <span class="theme-toggle-led" aria-hidden="true"></span>Cyberpunk
-</button>
-{% endmacro %}
-
-{# Disclosure button; must precede its menu as a sibling (peer-aria-expanded). menu.js toggles aria-expanded.
-   The caller renders the icon. #}
-{% macro menu_toggle(target, label) %}
-<button type="button" data-menu-toggle aria-controls="{{ target }}" aria-expanded="false" aria-label="{{ label }}"
-        class="menu-toggle peer -my-2 rounded p-2 text-slate-500 hover:text-slate-800 aria-expanded:bg-slate-100 aria-expanded:text-slate-800">
-  {{ caller() }}
-</button>
-{% endmacro %}
-
-{# User menu: theme switch and logout. Same dropdown on all screen sizes, always at the right end of the header. #}
-{% macro user_menu() %}
-<div class="relative ml-auto md:ml-0">
-  {% call menu_toggle('user-menu', 'Benutzermenü') %}
-  <svg class="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
-  {% endcall %}
-  <div id="user-menu" class="dropdown absolute right-0 top-full z-50 mt-2 hidden min-w-44 flex-col items-start gap-3 rounded-lg border border-slate-200 bg-white p-3 shadow-lg peer-aria-expanded:flex">
-    {{ theme_toggle() }}
-    <form method="post" action="{{ url_for('auth.logout') }}">
-      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <button class="text-sm text-slate-500 hover:text-slate-800">Abmelden</button>
-    </form>
-  </div>
-</div>
+{% macro logout() %}
+<form method="post" action="{{ url_for('auth.logout') }}" class="ml-auto md:ml-0">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  {{ button('Abmelden') }}
+</form>
 {% endmacro %}
 
 {% set field = 'rounded-md border border-slate-300 bg-white p-2 focus:border-slate-500 focus:outline-none' %}
@@ -78,13 +62,13 @@
 {% set nav = [('views.index', 'Übersicht'), ('views.forecast_page', 'Prognosen')] %}
 {% macro site_header(active) %}
 <header class="border-b border-slate-200 bg-white">
-  {# Mobile: brand + user menu in row 1, page tabs full width in row 2. md+: one row. #}
+  {# Mobile: brand + logout in row 1, page tabs full width in row 2. md+: one row. #}
   <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-3 p-4">
     {{ brand() }}
     <nav class="order-last flex w-full gap-2 md:order-none md:ml-auto md:w-auto" aria-label="Seiten">
       {% for endpoint, label in nav %}{{ button(label, href=url_for(endpoint), current=endpoint == active, extra='flex-1 md:flex-none') }}{% endfor %}
     </nav>
-    {{ user_menu() }}
+    {{ logout() }}
   </div>
 </header>
 {% endmacro %}
@@ -92,9 +76,9 @@
 {# Section heading; the secondary text (e.g. the period) moves below the title on small screens #}
 {% macro section_title(title, sub=none) %}
 <h2 class="text-xl font-semibold">
-  <span class="flex flex-col gap-1 md:flex-row md:items-baseline md:gap-3">
+  <span class="flex flex-col gap-1 md:flex-row md:items-center md:gap-3">
     <span>{{ title }}</span>
-    {% if sub %}<span class="section-sub text-base font-normal text-slate-500">{{ sub }}</span>{% endif %}
+    {% if sub %}<span class="section-sub self-start text-base font-normal text-slate-500 md:self-auto">{{ sub }}</span>{% endif %}
   </span>
 </h2>
 {% endmacro %}
@@ -111,7 +95,7 @@
 
 {# Chart.js plus the shared theme helpers; page scripts follow (all deferred, so order is kept) #}
 {% macro chart_scripts() %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2" defer></script>
 <script src="{{ url_for('static', filename='chart-theme.js') }}" defer></script>
 {% for name in varargs %}<script src="{{ url_for('static', filename=name) }}" defer></script>
 {% endfor %}
@@ -134,8 +118,35 @@
 {% endfor %}
 {% endmacro %}
 
-{% macro card(extra='') %}
-<div class="panel rounded-lg border border-slate-200 bg-white p-4 {{ extra }}">{{ caller() }}</div>
+{% macro card(extra='', pad='p-4') %}
+<div class="panel border border-slate-200 bg-white {{ pad }} {{ extra }}">{{ caller() }}</div>
+{% endmacro %}
+
+{# Table panel; scrolls inside an inner wrapper so the panel's corner marks stay in place. The caller renders thead/tbody/tfoot. #}
+{% macro table_card() %}
+{% set body = caller() %}
+{% call card(pad='') %}
+<div class="overflow-x-auto">
+  <table class="min-w-full text-sm">{{ body }}</table>
+</div>
+{% endcall %}
+{% endmacro %}
+
+{# Decorative segmented meter for a fraction (0..1); the value itself is always shown as text next to it.
+   rating (bad | mid | good | neutral) sets the color. #}
+{% macro segbar(value, tag='span', extra='', rating='neutral') %}
+{% if value is not none %}<{{ tag }} class="segbar rating-{{ rating }} {{ extra }}" style="--value: {{ [[value, 0] | max, 1] | min | round(3) }}" aria-hidden="true"></{{ tag }}>{% endif %}
+{% endmacro %}
+
+{# Rated bar with an info card on hover, focus or tap. g: metrics.Gauge; id must be unique on the page. #}
+{% macro meter(g, id, label) %}
+<div class="meter rating-{{ g.rating }} mt-2" tabindex="0" aria-label="{{ label }}" aria-describedby="{{ id }}">
+  {{ segbar(g.fill) }}
+  <span class="meter-tip" id="{{ id }}" role="tooltip">
+    {% if g.rating in rating_labels %}<span class="meter-rating"><span class="sr-only">Bewertung: </span>{{ rating_labels[g.rating] }}</span>{% endif %}
+    {{ g.caption }}
+  </span>
+</div>
 {% endmacro %}
 
 {% macro amount(value, kind, unit) %}
@@ -143,10 +154,12 @@
 {% if unit and value is not none %}<span class="text-sm font-normal text-slate-500">{{ unit }}</span>{% endif %}
 {% endmacro %}
 
-{% macro kpi(column, value) %}
+{# k: metrics.Kpi; the info card names the rating in words, so it does not rely on color alone #}
+{% macro kpi(k) %}
 {% call card() %}
-  <p class="panel-title text-sm text-slate-500">{{ column.title }}</p>
-  <p class="kpi-value mt-1 text-2xl font-semibold tabular-nums">{{ amount(value, column.kind, column.unit) }}</p>
+  <p class="panel-title text-sm text-slate-500">{{ k.column.title }}</p>
+  <p class="kpi-value mt-1 text-2xl font-semibold tabular-nums">{{ amount(k.value, k.column.kind, k.column.unit) }}</p>
+  {% if k.gauge %}{{ meter(k.gauge, 'meter-' ~ k.column.key, k.column.title ~ ': Einordnung') }}{% endif %}
 {% endcall %}
 {% endmacro %}
 
@@ -155,10 +168,11 @@
   <p class="panel-title text-sm text-slate-500">{{ c.title }}</p>
   <dl class="mt-2 space-y-1">
     {% for s in c.stats %}
-    <div class="flex items-baseline justify-between gap-4">
+    <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
       <dt class="text-sm text-slate-600">{{ s.label }}</dt>
       <dd class="text-xl font-semibold tabular-nums whitespace-nowrap">{{ amount(s.value, s.kind, s.unit) }}
         {%- if s.share is not none %} <span class="text-sm font-normal text-slate-500">({{ s.share | fmt('pct') }} %)</span>{% endif %}</dd>
+      {% if s.share is not none or s.kind == 'pct' %}{{ segbar(s.value if s.share is none else s.share, 'dd', 'w-full') }}{% endif %}
     </div>
     {% endfor %}
   </dl>

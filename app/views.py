@@ -32,7 +32,6 @@ def index():
     context = {
         "pv_factor": settings.pv_correction_factor,
         "groups": metrics.GROUPS,
-        "kpis": [metrics.COLUMNS[k] for k in metrics.KPI_KEYS],
         "sync_info": _sync_info(settings, store),
     }
     months = metrics.build_months(*store.monthly(), sync.LABELS, settings.pv_correction_factor)
@@ -59,6 +58,7 @@ def index():
         range_to=end,
         is_default=(start, end) == default,
         default_months=metrics.DEFAULT_MONTHS,
+        kpis=metrics.kpis(selection.total),
         chart=metrics.chart_data(selection, days),
         stats=stats,
         stats_basis=stats_basis,

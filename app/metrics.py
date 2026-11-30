@@ -70,6 +70,50 @@ KPI_KEYS = ("pv", "house", "hp_el", "cop", "autarky")
 
 
 @dataclass(frozen=True)
+class Meter:
+    """Segmented bar under a KPI card.
+
+    Shows `source` (default: the KPI itself), divided by `ref` if set, on the lo..hi scale.
+    better: which end is good ("high" | "low"); None means neutral, without a rating.
+    bands: the bad/mid and mid/good thresholds in value units; default: thirds of the scale.
+    caption: text under the bar, "{}" is replaced by the shown value in percent.
+    """
+
+    caption: str = ""
+    source: str | None = None
+    ref: str | None = None
+    lo: float = 0.0
+    hi: float = 1.0
+    better: str | None = None
+    bands: tuple[float, float] | None = None
+
+
+@dataclass(frozen=True)
+class Gauge:
+    fill: float  # 0..1, position on the meter's scale
+    rating: str  # bad | mid | good | neutral
+    caption: str
+
+
+@dataclass(frozen=True)
+class Kpi:
+    column: Column
+    value: float | None
+    gauge: Gauge | None
+
+
+RATING_LABELS = {"bad": "schwach", "mid": "mittel", "good": "gut"}
+KPI_METERS = {
+    "pv": Meter("{} % der PV-Erzeugung im Haus verbraucht (Eigenverbrauch)", source="self_use", better="high"),
+    "house": Meter("Hausverbrauch entspricht {} % der PV-Erzeugung", ref="pv"),
+    "hp_el": Meter("{} % des Hausverbrauchs entfallen auf die Wärmepumpe", source="hp_share"),
+    # Rule of thumb for modern heat pumps: below 3 weak, from 4 good
+    "cop": Meter("Skala 2,5 bis 5,0, schwach unter 3,0, gut ab 4,0", lo=2.5, hi=5.0, better="high", bands=(3.0, 4.0)),
+    "autarky": Meter("{} % des Hausverbrauchs ohne Netzbezug gedeckt", better="high"),
+}
+
+
+@dataclass(frozen=True)
 class Chart:
     title: str
     keys: tuple[str, ...]  # all keys must share one kind
@@ -306,6 +350,30 @@ def chart_data(selection: Selection, days: list[tuple[str, dict[str, float | Non
 
 def _scale(value: float | None, factor: float) -> float | None:
     return value * factor if value is not None else None
+
+
+def gauge(meter: Meter, key: str, total: dict[str, float | None]) -> Gauge | None:
+    value = total.get(meter.source or key)
+    if meter.ref:
+        value = _ratio(value, total.get(meter.ref))
+    if value is None:
+        return None
+    fill = min(max((value - meter.lo) / (meter.hi - meter.lo), 0.0), 1.0)
+    if meter.better is None:
+        rating = "neutral"
+    else:
+        step = (meter.hi - meter.lo) / 3
+        low, high = meter.bands or (meter.lo + step, meter.lo + 2 * step)
+        level = (value >= low) + (value >= high)  # 0 below, 1 between, 2 above the bands
+        rating = ("bad", "mid", "good")[level if meter.better == "high" else 2 - level]
+    return Gauge(fill, rating, meter.caption.format(fmt(value, "pct")))
+
+
+def kpis(total: dict[str, float | None]) -> list[Kpi]:
+    return [
+        Kpi(COLUMNS[k], total.get(k), gauge(KPI_METERS[k], k, total) if k in KPI_METERS else None)
+        for k in KPI_KEYS
+    ]
 
 
 def range_stats(selection: Selection, area_m2: float | None, price: float | None) -> tuple[list[StatCard], str]:

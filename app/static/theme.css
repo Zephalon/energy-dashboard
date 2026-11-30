@@ -1,336 +1,303 @@
 /*
- * Theme tokens and the default "cyberpunk" theme (html[data-theme="cyberpunk"]; theme.js removes it for the classic look).
- * Unlayered rules here override Tailwind's layered utilities. charts.js reads the --series-* and --chart-* tokens.
+ * The one theme: dark HUD look (thin rules, dot grid, pale cyan on near black).
+ * Unlayered rules here override Tailwind's layered utilities and theme variables.
+ * charts.js and forecast.js read the --series-* and --chart-* tokens (series colors must be 6-digit hex).
  */
+
+@font-face { font-family: "Rajdhani"; font-weight: 300; font-display: fallback; src: url("fonts/rajdhani-300.woff2") format("woff2"); }
+@font-face { font-family: "Rajdhani"; font-weight: 500; font-display: fallback; src: url("fonts/rajdhani-500.woff2") format("woff2"); }
+@font-face { font-family: "Rajdhani"; font-weight: 600; font-display: fallback; src: url("fonts/rajdhani-600.woff2") format("woff2"); }
+@font-face { font-family: "Share Tech Mono"; font-weight: 400; font-display: fallback; src: url("fonts/share-tech-mono-400.woff2") format("woff2"); }
+
+/* ---------- Tokens ---------- */
 
 :root {
-  --series-pv: #f59e0b;
-  --series-grid_import: #ef4444;
-  --series-house: #475569;
-  --series-hp_el: #0ea5e9;
-  --series-hp_share: #0ea5e9;
-  --series-autarky: #10b981;
-  --series-self_use: #f59e0b;
-  --series-cop: #0ea5e9;
-  --series-heat_heating: #f97316;
-  --series-heat_dhw: #e11d48;
-  --series-heat_cooling: #3b82f6;
-  --series-el_heating: #0ea5e9;
-
-  --chart-text: #64748b;
-  --chart-grid: #e2e8f0;
-  --chart-glow: 0;
-  --chart-fill-opacity: 1;
-  --chart-tooltip-bg: rgb(0 0 0 / 0.8);
-  --chart-tooltip-border: transparent;
-}
-
-/* Fonts are only fetched once the cyberpunk theme uses them. */
-@font-face { font-family: "Orbitron"; font-weight: 700; font-display: swap; src: url("https://cdn.jsdelivr.net/npm/@fontsource/orbitron@5.3.0/files/orbitron-latin-700-normal.woff2") format("woff2"); }
-@font-face { font-family: "Orbitron"; font-weight: 900; font-display: swap; src: url("https://cdn.jsdelivr.net/npm/@fontsource/orbitron@5.3.0/files/orbitron-latin-900-normal.woff2") format("woff2"); }
-@font-face { font-family: "Rajdhani"; font-weight: 500; font-display: swap; src: url("https://cdn.jsdelivr.net/npm/@fontsource/rajdhani@5.3.0/files/rajdhani-latin-500-normal.woff2") format("woff2"); }
-@font-face { font-family: "Rajdhani"; font-weight: 700; font-display: swap; src: url("https://cdn.jsdelivr.net/npm/@fontsource/rajdhani@5.3.0/files/rajdhani-latin-700-normal.woff2") format("woff2"); }
-@font-face { font-family: "Share Tech Mono"; font-weight: 400; font-display: swap; src: url("https://cdn.jsdelivr.net/npm/@fontsource/share-tech-mono@5.3.0/files/share-tech-mono-latin-400-normal.woff2") format("woff2"); }
-
-/* ---------- Cyberpunk: tokens ---------- */
-
-:root[data-theme="cyberpunk"] {
   color-scheme: dark;
-  font-size: 106.25%;
+  font-size: 106.25%; /* the font has a small x-height */
 
-  --cp-bg: #05060b;
-  --cp-panel: #0b0e18;
-  --cp-yellow: #fcee0a;
-  --cp-cyan: #00f0ff;
-  --cp-red: #ff003c;
-  --cp-pink: #ff2a6d;
-  --cp-green: #00ff9f;
-  --cp-text: #d4f5ff;
-  --cp-dim: #4d6a7a;
-  --cp-cut: 14px;
-  --cp-display: "Orbitron", var(--cp-body);
-  --cp-body: "Rajdhani", ui-sans-serif, system-ui, sans-serif;
-  --cp-mono: "Share Tech Mono", ui-monospace, monospace;
+  --ob-bg: #0a0b0b;
+  --ob-panel: #0f1719;
+  --ob-raise: #18282c;
+  --ob-text: #e6f4f5;
+  --ob-dim: #80a8b0;
+  --ob-faint: #6f9199;
+  --ob-line: rgb(128 168 176 / 0.28);
+  --ob-cyan: #6fd3e3;
+  --ob-bright: #a9eef6;
+  --ob-cream: #f3f0c4;
+  --ob-orange: #f15a3a;
+  --ob-label-spacing: 0.12em;
 
   /* Remap the Tailwind palette the templates use */
-  --font-sans: var(--cp-body);
-  --color-white: var(--cp-panel);
-  --color-slate-50: var(--cp-bg);
-  --color-slate-100: #111628;
-  --color-slate-200: #1a2a3c;
-  --color-slate-300: #2a3f56;
-  --color-slate-400: var(--cp-dim);
-  --color-slate-500: #3fc6d4;
-  --color-slate-600: #9ab8c4;
-  --color-slate-700: #fff566;
-  --color-slate-800: var(--cp-yellow);
-  --color-red-600: var(--cp-red);
-  --radius-sm: 0;
-  --radius-md: 0;
+  --font-sans: "Rajdhani", ui-sans-serif, system-ui, sans-serif;
+  --color-white: var(--ob-panel);
+  --color-slate-50: var(--ob-bg);
+  --color-slate-100: var(--ob-raise);
+  --color-slate-200: var(--ob-line);
+  --color-slate-300: rgb(128 168 176 / 0.5);
+  --color-slate-400: var(--ob-faint);
+  --color-slate-500: var(--ob-dim);
+  --color-slate-600: #a9c6cb;
+  --color-slate-700: var(--ob-bright);
+  --color-slate-800: var(--ob-text);
+  --color-red-600: var(--ob-orange);
+  --radius-sm: 2px;
+  --radius-md: 3px;
   --radius-lg: 0;
 
-  --series-pv: var(--cp-yellow);
-  --series-grid_import: var(--cp-red);
-  --series-house: var(--cp-text);
-  --series-hp_el: var(--cp-cyan);
-  --series-hp_share: var(--cp-cyan);
-  --series-autarky: var(--cp-green);
-  --series-self_use: var(--cp-yellow);
-  --series-cop: var(--cp-cyan);
-  --series-heat_heating: var(--cp-pink);
-  --series-heat_dhw: var(--cp-yellow);
-  --series-heat_cooling: var(--cp-cyan);
-  --series-el_heating: var(--cp-cyan);
+  --series-pv: #f3f0c4;
+  --series-grid_import: #f15a3a;
+  --series-house: #e6f4f5;
+  --series-hp_el: #6fd3e3;
+  --series-hp_share: #6fd3e3;
+  --series-autarky: #e6f4f5;
+  --series-self_use: #f3f0c4;
+  --series-cop: #6fd3e3;
+  --series-heat_heating: #f15a3a;
+  --series-heat_dhw: #f3f0c4;
+  --series-heat_cooling: #6fd3e3;
+  --series-el_heating: #6fd3e3;
 
-  --chart-text: #6f95a6;
-  --chart-grid: rgb(0 240 255 / 0.08);
-  --chart-glow: 12;
-  --chart-fill-opacity: 0.35;
-  --chart-tooltip-bg: rgb(5 6 11 / 0.95);
-  --chart-tooltip-border: var(--cp-yellow);
+  --chart-text: var(--ob-dim);
+  --chart-grid: rgb(128 168 176 / 0.22);
+  --chart-fill-opacity: 0.8;
+  --chart-point-bg: var(--ob-panel);
+  --chart-tooltip-bg: rgb(10 11 11 / 0.96);
+  --chart-tooltip-border: var(--ob-dim);
+  --chart-tooltip-text: var(--ob-text);
 }
 
-/* ---------- Cyberpunk: page ---------- */
+/* ---------- Page ---------- */
 
-[data-theme="cyberpunk"] body {
-  color: var(--cp-text);
+/* Set here as well, so the font applies before the Tailwind runtime has generated its base styles */
+html { font-family: var(--font-sans); }
+
+/* Dot grid that scrolls with the content; no fixed layer, so nothing repaints while scrolling */
+body {
   font-weight: 500;
-  background: var(--cp-bg);
+  background: radial-gradient(circle, rgb(128 168 176 / 0.2) 1px, transparent 1.5px) 0 0 / 24px 24px var(--ob-bg);
 }
 
-/*
- * Decoration as fixed layers instead of background-attachment: fixed, which repaints the whole
- * viewport on every scroll frame. The static layers are rasterized once; the scan beam only moves
- * via transform, so it runs on the compositor.
- *   body::before  backdrop (glows + grid) behind the content
- *   body::after   scanlines above the content
- *   html::after   scan beam (body has no pseudo-element left)
- */
-[data-theme="cyberpunk"] body::before,
-[data-theme="cyberpunk"] body::after,
-:root[data-theme="cyberpunk"]::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  pointer-events: none;
-}
-[data-theme="cyberpunk"] body::before {
-  z-index: -1;
-  background:
-    radial-gradient(ellipse 60% 50% at 0 0, rgb(0 240 255 / 0.12), transparent),
-    radial-gradient(ellipse 60% 50% at 100% 100%, rgb(255 0 60 / 0.14), transparent),
-    linear-gradient(rgb(0 240 255 / 0.035) 1px, transparent 1px) 0 0 / 32px 32px,
-    linear-gradient(90deg, rgb(0 240 255 / 0.035) 1px, transparent 1px) 0 0 / 32px 32px;
-}
-[data-theme="cyberpunk"] body::after {
-  background: repeating-linear-gradient(transparent 0 2px, rgb(0 0 0 / 0.22) 2px 3px);
-}
-:root[data-theme="cyberpunk"]::after {
-  inset: -20vh 0 auto;
-  height: 20vh;
-  background: linear-gradient(transparent, rgb(0 240 255 / 0.05), transparent);
-  will-change: transform;
-  animation: cp-scan 9s linear infinite;
+::selection { background: var(--ob-cyan); color: var(--ob-bg); }
+:focus-visible { outline: 2px solid var(--ob-cyan); outline-offset: 2px; }
+
+/* Scrollbars: thumb in the line color on the surface behind it, brighter while the scroller is hovered.
+   scrollbar-color is inherited, so this covers the page and every scroll container. */
+:root { scrollbar-color: var(--ob-faint) transparent; }
+.overflow-x-auto { scrollbar-width: thin; }
+:is(:root, .overflow-x-auto):hover { scrollbar-color: var(--ob-dim) transparent; }
+
+/* Safari has no scrollbar-color; Chrome ignores these pseudo-elements once scrollbar-color is supported */
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: var(--ob-faint) padding-box;
+    border: 3px solid transparent; /* thin bar inside a wider hit area */
+  }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--ob-cyan); }
+  ::-webkit-scrollbar-corner { background: transparent; }
 }
 
-[data-theme="cyberpunk"] ::selection { background: var(--cp-yellow); color: var(--cp-bg); }
-
-/* Nearly opaque instead of backdrop-filter, which re-blurs the scrolling content behind it every frame */
-[data-theme="cyberpunk"] header {
-  background: rgb(5 6 11 / 0.95);
-  border-bottom: 1px solid var(--cp-yellow);
-  box-shadow: 0 0 24px rgb(252 238 10 / 0.18);
+/* Double rule: thick line plus a hairline below it */
+header {
+  background: var(--ob-bg);
+  border-bottom: 2px solid var(--ob-dim);
+  box-shadow: 0 4px 0 -3px var(--ob-dim);
 }
 /* Sticky only where there is room; on phones the two-row header scrolls away */
 @media (min-width: 48rem) {
-  [data-theme="cyberpunk"] header {
+  header {
     position: sticky;
     top: 0;
     z-index: 50;
   }
 }
 
-[data-theme="cyberpunk"] h2 {
+.brand {
   display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-  /* Wide display font: shrink on phones so long words still fit */
-  font-size: min(1.25rem, 5vw);
-  font-family: var(--cp-display);
-  font-weight: 700;
-  letter-spacing: 0.12em;
+  align-items: center;
+  gap: 0.6em;
+  font-weight: 300;
+  letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: var(--cp-yellow);
 }
-[data-theme="cyberpunk"] h2::before { content: "//"; color: var(--cp-red); }
-[data-theme="cyberpunk"] h2::after {
+/* Castle logo; favicon.svg draws the same shape with fixed colors */
+.logo {
+  flex: none;
+  width: 1.4em;
+  height: 1.4em;
+}
+.logo-wall { fill: none; stroke: var(--ob-cyan); stroke-width: 2; }
+.logo-gate { fill: var(--ob-cream); }
+
+h2 {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 1rem;
+  font-weight: 500;
+  letter-spacing: var(--ob-label-spacing);
+  text-transform: uppercase;
+}
+h2::after {
   content: "";
   flex: 1;
-  height: 1px;
-  translate: 0 -0.35em; /* from the baseline up to the middle of the capitals */
-  background: linear-gradient(90deg, var(--cp-yellow), transparent);
+  height: 5px;
+  border-top: 2px solid var(--ob-dim);
+  border-bottom: 1px solid var(--ob-line);
 }
 
-[data-theme="cyberpunk"] .tabular-nums { font-family: var(--cp-mono); }
-/* Period under a heading: data font with tighter tracking, so it stays on one line on phones */
-[data-theme="cyberpunk"] .section-sub { font-family: var(--cp-mono); letter-spacing: 0.04em; }
-
-[data-theme="cyberpunk"] footer {
-  font-family: var(--cp-mono);
+/* Label chip: filled tag next to a heading */
+.section-sub,
+.panel-title span {
+  padding: 0.05em 0.5em;
   font-size: 0.75rem;
-  color: var(--cp-dim);
+  font-weight: 600;
+  letter-spacing: var(--ob-label-spacing);
+  color: var(--ob-bright);
+  background: var(--ob-raise);
 }
-[data-theme="cyberpunk"] footer p::before { content: "> "; color: var(--cp-cyan); }
 
-/* ---------- Cyberpunk: components ---------- */
+footer p::before {
+  content: "";
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin-right: 0.6em;
+  vertical-align: middle;
+  background: var(--ob-cyan);
+}
 
-[data-theme="cyberpunk"] .brand {
+/* ---------- Components ---------- */
+
+.panel {
   position: relative;
-  /* Wide display font: shrink on phones so the user menu still fits next to it */
-  font-size: min(1.125rem, 4.6vw);
-  font-family: var(--cp-display);
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--cp-yellow);
-  text-shadow: 0 0 10px rgb(252 238 10 / 0.55);
+  border-top: 2px solid var(--ob-dim);
 }
-[data-theme="cyberpunk"] .brand::before,
-[data-theme="cyberpunk"] .brand::after {
-  content: attr(data-text);
-  position: absolute;
-  inset: 0;
-  text-shadow: none;
-  clip-path: inset(100% 0 0 0);
-}
-[data-theme="cyberpunk"] .brand::before { color: var(--cp-cyan); animation: cp-glitch 4s steps(1) infinite; }
-[data-theme="cyberpunk"] .brand::after { color: var(--cp-red); animation: cp-glitch 4s steps(1) 0.15s infinite reverse; }
-
-[data-theme="cyberpunk"] .panel {
-  position: relative;
-  border-color: rgb(0 240 255 / 0.22);
-  background:
-    linear-gradient(135deg, rgb(0 240 255 / 0.07), transparent 45%),
-    rgb(11 14 24 / 0.88);
-  box-shadow: inset 3px 0 0 var(--cp-yellow);
-  clip-path: polygon(
-    0 0, calc(100% - var(--cp-cut)) 0, 100% var(--cp-cut),
-    100% 100%, var(--cp-cut) 100%, 0 calc(100% - var(--cp-cut))
-  );
-}
-/* Neon edge along the cut corner */
-[data-theme="cyberpunk"] .panel::after {
+/* "+" registration marks on two corners */
+.panel::before,
+.panel::after {
   content: "";
   position: absolute;
-  top: 0;
-  right: 0;
-  width: var(--cp-cut);
-  height: var(--cp-cut);
-  background: linear-gradient(to top right, transparent calc(50% - 2px), var(--cp-cyan) 0);
+  width: 9px;
+  height: 9px;
   pointer-events: none;
+  background:
+    linear-gradient(var(--ob-bright), var(--ob-bright)) center / 100% 1px no-repeat,
+    linear-gradient(var(--ob-bright), var(--ob-bright)) center / 1px 100% no-repeat;
 }
+.panel::before { top: -6px; left: -5px; }
+.panel::after { right: -5px; bottom: -5px; }
 
-[data-theme="cyberpunk"] .panel-title {
+.panel-title,
+thead th,
+.btn {
   font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.16em;
+  font-weight: 600;
+  letter-spacing: var(--ob-label-spacing);
   text-transform: uppercase;
-  color: var(--cp-cyan);
-}
-[data-theme="cyberpunk"] .panel-title::before { content: "▸ "; color: var(--cp-yellow); }
-
-[data-theme="cyberpunk"] .kpi-value {
-  font-family: var(--cp-display);
-  color: var(--cp-yellow);
-  text-shadow: 0 0 12px rgb(252 238 10 / 0.5);
 }
 
-[data-theme="cyberpunk"] nav a {
-  font-family: var(--cp-mono);
-  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+.kpi-value {
+  font-size: 2.25rem;
+  font-weight: 300;
+  line-height: 1.1;
+  color: var(--ob-bright);
 }
 
-[data-theme="cyberpunk"] thead th {
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--cp-cyan);
-}
-[data-theme="cyberpunk"] thead tr:first-child th[colspan] { color: var(--cp-yellow); }
-[data-theme="cyberpunk"] tbody tr:hover > * { background: rgb(252 238 10 / 0.07); color: var(--cp-yellow); }
-[data-theme="cyberpunk"] tfoot { color: var(--cp-yellow); border-top: 1px solid var(--cp-yellow); }
+/* Rating color, inherited by the bar and its info card; neutral (no class match) stays muted */
+.rating-bad { --meter: var(--ob-orange); }
+.rating-mid { --meter: var(--ob-cream); }
+.rating-good { --meter: var(--ob-cyan); }
 
-[data-theme="cyberpunk"] :is(input, select):focus { box-shadow: 0 0 0 1px var(--cp-cyan), 0 0 12px rgb(0 240 255 / 0.4); }
-[data-theme="cyberpunk"] :is(select, .btn) { font-family: var(--cp-mono); }
-[data-theme="cyberpunk"] .btn { text-transform: uppercase; }
-[data-theme="cyberpunk"] .btn-primary { box-shadow: 0 0 10px rgb(252 238 10 / 0.35); }
-
-/* Theme toggle: plain link in the default theme, neon chip when active */
-.theme-toggle-led { display: none; }
-[data-theme="cyberpunk"] .theme-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.15rem 0.6rem;
-  font-family: var(--cp-mono);
-  text-transform: uppercase;
-  color: var(--cp-red);
-  border: 1px solid var(--cp-red);
-  box-shadow: 0 0 10px rgb(255 0 60 / 0.35), inset 0 0 8px rgb(255 0 60 / 0.25);
-}
-[data-theme="cyberpunk"] .theme-toggle-led {
+/* Segmented meter for a fraction (--value: 0..1) */
+.segbar {
   display: block;
-  width: 6px;
-  height: 6px;
-  background: var(--cp-red);
-  box-shadow: 0 0 6px var(--cp-red);
-  animation: cp-blink 1.2s steps(1) infinite;
+  position: relative;
+  height: 8px;
+  background: var(--ob-line);
+  mask: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 5px);
+}
+.segbar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--meter, var(--ob-dim));
+  clip-path: inset(0 calc(100% - var(--value) * 100%) 0 0);
 }
 
-[data-theme="cyberpunk"] .menu-toggle {
-  color: var(--cp-cyan);
-  border: 1px solid rgb(0 240 255 / 0.45);
-  box-shadow: 0 0 10px rgb(0 240 255 / 0.25), inset 0 0 8px rgb(0 240 255 / 0.15);
+/* Bar with an info card; padding enlarges the hover and tap target without moving the bar */
+.meter {
+  position: relative;
+  padding-block: 8px;
+  margin-bottom: -8px;
+  cursor: help;
 }
-[data-theme="cyberpunk"] .menu-toggle[aria-expanded="true"] {
-  color: var(--cp-yellow);
-  border-color: var(--cp-yellow);
-  box-shadow: 0 0 10px rgb(252 238 10 / 0.35), inset 0 0 8px rgb(252 238 10 / 0.2);
+.meter:focus { outline: none; }
+.meter:focus-visible { outline: 2px solid var(--ob-cyan); outline-offset: 0; }
+.meter-tip {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.5rem 0.65rem;
+  font-size: 0.875rem;
+  line-height: 1.35;
+  color: var(--ob-text);
+  background: var(--ob-bg);
+  border: 1px solid var(--ob-line);
+  border-top: 2px solid var(--meter, var(--ob-dim));
+  opacity: 0;
+  translate: 0 -4px;
+  pointer-events: none;
+  transition: opacity 0.15s, translate 0.15s;
+}
+/* :focus instead of :focus-visible, so a tap on touch screens opens it too */
+.meter:is(:hover, :focus) .meter-tip {
+  opacity: 1;
+  translate: 0;
+}
+.meter-rating {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: var(--ob-label-spacing);
+  text-transform: uppercase;
+  color: var(--meter);
 }
 
-[data-theme="cyberpunk"] .dropdown {
-  border-color: var(--cp-yellow);
-  box-shadow: 0 0 16px rgb(252 238 10 / 0.2);
+.btn:hover { border-color: var(--ob-cyan); }
+.btn:is([aria-current="true"], [aria-pressed="true"]) { border-color: var(--ob-bright); }
+.btn-primary {
+  color: var(--ob-bg);
+  background: var(--ob-cyan);
 }
 
-/* CRT power-on when switching into the theme */
-[data-theme="cyberpunk"].theme-boot body { animation: cp-boot 0.7s ease-out; }
+:is(input, select):focus { border-color: var(--ob-cyan); }
 
-/* ---------- Cyberpunk: keyframes ---------- */
+/* Rajdhani has no tabular figures: columns of numbers get the mono face so digits line up */
+:is(td, tbody th, select).tabular-nums { font-family: "Share Tech Mono", ui-monospace, monospace; }
 
-@keyframes cp-scan { to { transform: translateY(140vh); } }
-@keyframes cp-blink { 50% { opacity: 0.2; } }
-
-@keyframes cp-glitch {
-  0%   { clip-path: inset(10% 0 70% 0); transform: translate(-3px, 0); }
-  3%   { clip-path: inset(60% 0 15% 0); transform: translate(3px, 0); }
-  6%   { clip-path: inset(100% 0 0 0); transform: none; }
-  48%  { clip-path: inset(40% 0 45% 0); transform: translate(2px, 0); }
-  50%  { clip-path: inset(100% 0 0 0); transform: none; }
+thead th { letter-spacing: 0.06em; } /* tighter than other labels, the wide table needs the room */
+thead tr:first-child th[colspan] { color: var(--ob-bright); }
+tbody tr:hover > * { background: rgb(111 211 227 / 0.08); }
+tfoot {
+  color: var(--ob-cream);
+  border-top: 2px solid var(--ob-dim);
 }
 
-@keyframes cp-boot {
-  0%   { clip-path: inset(49.5% 0 49.5% 0); filter: brightness(4) saturate(0); }
-  35%  { clip-path: inset(0); filter: brightness(1.8) hue-rotate(60deg); transform: translateX(-6px); }
-  55%  { filter: brightness(1.2) hue-rotate(-30deg); transform: translateX(4px); }
-  100% { clip-path: inset(0); filter: none; transform: none; }
+/* ---------- Motion ---------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .panel { animation: ob-in 0.3s ease-out backwards; }
+  .panel:nth-child(2) { animation-delay: 40ms; }
+  .panel:nth-child(3) { animation-delay: 80ms; }
+  .panel:nth-child(4) { animation-delay: 120ms; }
+  .panel:nth-child(5) { animation-delay: 160ms; }
+  .segbar::before { animation: ob-fill 0.6s 0.2s ease-out backwards; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  [data-theme="cyberpunk"] *,
-  [data-theme="cyberpunk"] *::before,
-  [data-theme="cyberpunk"] *::after,
-  :root[data-theme="cyberpunk"]::after { animation: none !important; }
-}
+@keyframes ob-in { from { opacity: 0; translate: 0 6px; } }
+@keyframes ob-fill { from { clip-path: inset(0 100% 0 0); } }
