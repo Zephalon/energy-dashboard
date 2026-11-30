@@ -24,6 +24,7 @@ class Source:
     fetch: Fetcher
     max_age_hours: Callable[[Settings], float]
     days_back: Callable[[Settings], int]  # default look-back of a regular sync
+    measured: bool = True  # False for context data (weather) that does not count as recorded data of the house
 
 
 SOURCES: dict[str, Source] = {
@@ -32,13 +33,27 @@ SOURCES: dict[str, Source] = {
     "vaillant": Source(
         "Wärmepumpe (Vaillant)", vaillant.fetch, lambda s: s.vaillant_max_age_hours, lambda s: s.vaillant_days_back
     ),
-    "dwd": Source("Wetter (DWD)", dwd.fetch, lambda s: s.dwd_max_age_hours, lambda s: s.dwd_days_back),
+    "dwd": Source("Wetter (DWD)", dwd.fetch, lambda s: s.dwd_max_age_hours, lambda s: s.dwd_days_back, measured=False),
 }
 LABELS = {key: source.label for key, source in SOURCES.items()}
+MEASURED = frozenset(key for key, source in SOURCES.items() if source.measured)
 
 
 def local_today(settings: Settings) -> date:
     return datetime.now(ZoneInfo(settings.timezone)).date()
+
+
+def complete_before(settings: Settings, store: Store) -> str:
+    """First day (YYYY-MM-DD) not yet complete in every source: today, or the day of an older last successful sync,
+    which only holds data up to the sync time."""
+    tz = ZoneInfo(settings.timezone)
+    states = store.states()
+    synced = [
+        datetime.fromisoformat(states[s]["last_success"]).astimezone(tz).date()
+        for s in settings.sources
+        if s in states and states[s]["last_success"]
+    ]
+    return min([local_today(settings), *synced]).isoformat()
 
 
 def _is_due(state, max_age: timedelta) -> bool:

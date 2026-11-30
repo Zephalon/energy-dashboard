@@ -42,6 +42,13 @@ class Settings:
     electricity_price: float | None
     app_title: str
 
+    # Building master data for the certificate page, free text
+    building_type: str | None
+    building_address: str | None
+    building_year: str | None
+    building_units: str | None
+    heating_year: str | None
+
     sax_email: str | None
     sax_password: str | None
     sax_serial: str | None
@@ -101,6 +108,11 @@ def load_settings() -> Settings:
         house_area_m2=_positive("HOUSE_AREA_M2"),
         electricity_price=_positive("ELECTRICITY_PRICE"),
         app_title=_env("APP_TITLE", "Energie-Dashboard"),
+        building_type=_env("BUILDING_TYPE"),
+        building_address=_env("BUILDING_ADDRESS"),
+        building_year=_env("BUILDING_YEAR"),
+        building_units=_env("BUILDING_UNITS"),
+        heating_year=_env("HEATING_YEAR"),
         sax_email=_env("SAX_EMAIL"),
         sax_password=_env("SAX_PASSWORD"),
         sax_serial=_env("SAX_SERIAL"),

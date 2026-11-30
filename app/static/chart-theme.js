@@ -2,8 +2,9 @@
 window.chartTheme = (() => {
   const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const alpha = (hex, opacity) => (opacity >= 1 ? hex : hex + Math.round(opacity * 255).toString(16).padStart(2, "0"));
+  // German number format with a typographic minus sign
   const format = (v, digits = 0) =>
-    v.toLocaleString("de-DE", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    v.toLocaleString("de-DE", { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace("-", "−");
 
   const tooltip = () => {
     const text = token("--chart-tooltip-text");

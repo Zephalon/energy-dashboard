@@ -1,16 +1,16 @@
-// Heating forecast: measured days as points, fitted curves as lines; extrapolated curve segments are dashed.
+// Forecast charts over outdoor temperature: measured days as points, fitted curves as lines; extrapolated curve
+// segments are dashed. Each canvas[data-forecast] names the id of its JSON data (see forecast._chart).
 (() => {
-  const source = document.getElementById("forecast-data");
-  const canvas = document.querySelector("canvas[data-forecast]");
-  if (!source || !canvas || !window.Chart || !window.chartTheme) return;
+  const canvases = document.querySelectorAll("canvas[data-forecast]");
+  if (!canvases.length || !window.Chart || !window.chartTheme) return;
 
   const { token, alpha, format, tooltip, mount } = window.chartTheme;
-  const { unit, xMin, xMax, series } = JSON.parse(source.textContent);
+  const configs = [...canvases].map((canvas) => [canvas, JSON.parse(document.getElementById(canvas.dataset.forecast).textContent)]);
   const DASH = [6, 4];
   const POINT_OPACITY = 0.45;
-  const temp = (v) => `${format(v, 1).replace("-", "−")} °C`;
+  const temp = (v) => `${format(v, 1)} °C`;
 
-  mount(() => {
+  const build = (canvas, { unit, yTitle, zero, xMin, xMax, series }) => {
     const datasets = series.flatMap((s) => {
       const color = token(`--series-${s.key}`);
       const extrapolated = (ctx) => s.curve[ctx.p0DataIndex].ext || s.curve[ctx.p1DataIndex].ext;
@@ -38,43 +38,43 @@
       ];
     });
 
-    return [
-      new Chart(canvas, {
-        data: { datasets },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          interaction: { mode: "nearest", axis: "xy", intersect: false }, // the point under the cursor, not just the closest temperature
-          plugins: {
-            legend: { position: "top", align: "end" },
-            tooltip: {
-              ...tooltip(),
-              callbacks: {
-                title: (items) => items[0].raw.day ?? temp(items[0].parsed.x),
-                label: (ctx) => {
-                  const value = `${ctx.dataset.label}: ${format(ctx.parsed.y, 1)} ${unit}`;
-                  return ctx.raw.day ? `${value} bei ${temp(ctx.parsed.x)}` : value;
-                },
+    return new Chart(canvas, {
+      data: { datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "nearest", axis: "xy", intersect: false }, // the point under the cursor, not just the closest temperature
+        plugins: {
+          legend: { position: "top", align: "end" },
+          tooltip: {
+            ...tooltip(),
+            callbacks: {
+              title: (items) => items[0].raw.day ?? temp(items[0].parsed.x),
+              label: (ctx) => {
+                const value = `${ctx.dataset.label}: ${format(ctx.parsed.y, 1)} ${unit}`.trim();
+                return ctx.raw.day ? `${value} bei ${temp(ctx.parsed.x)}` : value;
               },
             },
           },
-          scales: {
-            x: {
-              type: "linear",
-              reverse: true, // warm left, cold right
-              min: xMin,
-              max: xMax,
-              ticks: { stepSize: 5, callback: (v) => format(v).replace("-", "−") },
-              title: { display: true, text: "Tagesmitteltemperatur °C" },
-            },
-            y: {
-              beginAtZero: true,
-              ticks: { callback: (v) => format(v) },
-              title: { display: true, text: `${unit} pro Tag` },
-            },
+        },
+        scales: {
+          x: {
+            type: "linear",
+            reverse: true, // warm left, cold right
+            min: xMin,
+            max: xMax,
+            ticks: { stepSize: 5, callback: (v) => format(v) },
+            title: { display: true, text: "Tagesmitteltemperatur °C" },
+          },
+          y: {
+            beginAtZero: zero,
+            ticks: { callback: (v) => format(v, Number.isInteger(v) ? 0 : 1) },
+            title: { display: true, text: yTitle },
           },
         },
-      }),
-    ];
-  });
+      },
+    });
+  };
+
+  mount(() => configs.map(([canvas, data]) => build(canvas, data)));
 })();

@@ -4,11 +4,22 @@ Kleine, passwortgeschützte Flask-App für das eigene Zuhause. Sie holt Tageswer
 
 > **Hinweis:** Beide Schnittstellen sind inoffiziell und nicht von SAX Power oder Vaillant unterstützt. Sie können sich jederzeit ändern. Das Projekt steht in keiner Verbindung zu den Herstellern.
 
+![Übersicht mit Kennzahlen und Monatstabelle](docs/screenshots/uebersicht.png)
+
+<p>
+  <img src="docs/screenshots/verlauf.png" width="32%" alt="Verlauf in der Tagesansicht">
+  <img src="docs/screenshots/prognosen.png" width="32%" alt="Prognosen: Heizbedarf nach Außentemperatur">
+  <img src="docs/screenshots/energieausweis.png" width="32%" alt="Fiktiver Energieausweis">
+</p>
+
+*Screenshots mit erfundenen Demo-Daten (siehe [Demo-Daten und Screenshots](#demo-daten-und-screenshots)).*
+
 ## Features
 
 - Monatsübersicht für einen frei wählbaren Zeitraum mit Kennzahlen (Hausverbrauch, Arbeitszahl, Autarkie, Eigenverbrauch …)
 - Diagramme (Chart.js) für den gewählten Zeitraum
-- Prognosen: täglicher Heizbedarf (Wärme und WP-Strom) für +20 … −20 °C Außentemperatur, abgeleitet aus Tagesdaten und DWD-Temperaturen
+- Prognosen: täglicher Heizbedarf (Wärme und WP-Strom) für +20 … −15 °C Außentemperatur, abgeleitet aus Tagesdaten und DWD-Temperaturen, dazu ein typisches Jahr mit WP-Strom, Wärme und PV-Erzeugung je Monat
+- Energieausweis: fiktiver Verbrauchsausweis mit Effizienzklasse, modelliert für ein typisches Wetterjahr
 - Synchronisation per HTTP-Endpoint oder CLI, mit Max-Alter pro Quelle und Datei-Lock
 - Ein Benutzer, PBKDF2-Passwort-Hash, CSRF-Schutz, Login-Sperre, strikte Security-Header
 - Läuft ohne venv auf Shared Hosting mit Phusion Passenger (z. B. Plesk)
@@ -28,16 +39,24 @@ app/
   db.py                SQLite: daily(day, source, metric, kwh), sync_state, login_failures
   sync.py              Sync mit Max-Alter pro Quelle + Datei-Lock
   metrics.py           Monatsaggregation, abgeleitete Kennzahlen, Spalten- und Chartdefinition
-  views.py             Übersicht (/), Prognosen (/prognosen) und Sync-Endpoint (/sync)
+  views.py             Übersicht (/), Prognosen (/prognosen), Energieausweis (/energieausweis) und Sync-Endpoint (/sync)
   forecast.py          Heizkennlinie: Heizwärme und WP-Strom über der Außentemperatur
+  certificate.py       Energieausweis: typisches Jahr, Kennwerte je m², Effizienzklasse
   sources/sax.py       SAX-Power-API
   sources/vaillant.py  myVAILLANT über myPyllant
-  sources/dwd.py       Tagesmitteltemperatur (DWD) über Bright Sky
+  sources/dwd.py       Tagesmitteltemperatur und Globalstrahlung (DWD) über Bright Sky
   templates/           Jinja + Tailwind (CDN)
   static/theme.css     Design-Tokens und Look (überschreibt die Tailwind-Palette)
   static/fonts/        Rajdhani (SIL OFL 1.1), lokal eingebunden
   static/chart-theme.js  Gemeinsames Chart-Styling aus den CSS-Tokens
   static/charts.js     Diagramme (Chart.js, CDN)
+  static/forecast.js   Diagramme der Prognosen-Seite
+  static/range.js      Von/Bis-Auswahl (hält Von ≤ Bis)
+tools/                 Nur lokal, nicht im Bundle
+  house_svg.py         Erzeugt die Hauszeichnung im Energieausweis aus einem 3D-Modell
+  demo_data.py         Demo-Datenbank mit erfundenen Werten plus passende .env
+  screenshots.py       Rendert die README-Screenshots aus Demo-Daten nach docs/screenshots/
+docs/screenshots/      Screenshots für die README
 ```
 
 Laufzeitdaten (`data/`, `.env`) und Build-Artefakte (`build/`) sind nicht im Repository.
@@ -72,6 +91,24 @@ Browser-Checks (Diagramme, JS-Fehler, Screenshots) laufen mit Playwright, instal
 
 ```bash
 .venv/bin/pip install playwright && .venv/bin/python -m playwright install chromium
+```
+
+### Demo-Daten und Screenshots
+
+Ohne Zugang zu echten Daten lässt sich die App mit erfundenen Werten starten. `tools/demo_data.py` legt eine SQLite-Datenbank (Wetter ab 2021, Haus- und WP-Daten ab 11.2025, jeweils bis gestern) und eine passende `.env` in einem beliebigen Ordner an. Die Zugangsdaten darin sind Platzhalter, Seitenaufrufe synchronisieren ohnehin nie.
+
+```bash
+.venv/bin/python tools/demo_data.py /tmp/energy-demo
+ENV_FILE=/tmp/energy-demo/.env FLASK_SKIP_DOTENV=1 .venv/bin/flask --app passenger_wsgi:application run --port 5055
+# Login unter http://127.0.0.1:5055 mit Passwort demo
+```
+
+`FLASK_SKIP_DOTENV=1` ist nötig, weil `flask run` sonst zuerst die echte `.env` aus dem Projektordner lädt und deren Werte Vorrang haben.
+
+Die Screenshots oben erzeugt `tools/screenshots.py` (braucht Playwright, siehe oben). Das Skript baut die Demo-Daten in einem temporären Ordner, startet die App auf einem freien Port, meldet sich an und speichert je Seite den ersten Bildschirm (1280 × 900, doppelte Auflösung) nach `docs/screenshots/`. Fehler oder Warnungen in der Browser-Konsole lassen es mit Exit-Code 1 abbrechen.
+
+```bash
+.venv/bin/python tools/screenshots.py
 ```
 
 ## Konfiguration
@@ -137,15 +174,37 @@ Die Diagramme lassen sich zwischen Monats- und Tageswerten umschalten. Bei Zeitr
 
 ## Prognosen
 
-`/prognosen` setzt die tägliche Heizenergie (nur Modus Heizen, ohne Warmwasser und Kühlung) ins Verhältnis zur Tagesmitteltemperatur. Die Temperaturen kommen aus DWD-Daten über [Bright Sky](https://brightsky.dev) für `LATITUDE`/`LONGITUDE` und werden wie die anderen Quellen per Sync in SQLite gespeichert (Metrik `temp_mean`, Quelle `dwd`). Historie nachladen: `python manage.py backfill --from 2026-01 --source dwd`.
+`/prognosen` setzt die tägliche Heizenergie (nur Modus Heizen, ohne Warmwasser und Kühlung) ins Verhältnis zur Tagesmitteltemperatur. Die Temperaturen kommen aus DWD-Daten über [Bright Sky](https://brightsky.dev) für `LATITUDE`/`LONGITUDE` und werden wie die anderen Quellen per Sync in SQLite gespeichert (Metriken `temp_mean` in °C und `irradiation` in kWh/m² pro Tag, Quelle `dwd`). Historie nachladen: `python manage.py backfill --from 2026-01 --source dwd`.
+
+Darunter zeigt „Typisches Jahr nach Monaten“ WP-Strom und Wärme (Heizung + Warmwasser, Datenbasis wie der Energieausweis) sowie die PV-Erzeugung je Monat. PV kommt aus `app/solar.py`: Ertragsfaktor (kWh PV je kWh/m² Globalstrahlung) je Messmonat mit mindestens 14 Tagen, nach Sonnenstand interpoliert und außerhalb der gemessenen Monate konstant, angewendet auf die Einstrahlung der Wetterjahre. Für die Einstrahlung einmalig die DWD-Historie neu laden, lokal und auf dem Server: `python manage.py backfill --from 2021-01 --source dwd`.
+
+Als vollständig gelten nur Tage vor dem letzten erfolgreichen Sync jeder Quelle (`sync.complete_before`). Ein Tag, der nur bis zur Sync-Uhrzeit Daten hat, verfälscht sonst Kennlinie und PV-Faktor.
 
 | Größe | Modell |
 | --- | --- |
 | Wärme pro Tag | Steigung × max(0, Heizgrenze − Tagesmittel). Heizgrenze per Suche zwischen 8 und 22 °C, Steigung per kleinster Quadrate über alle Tage im Zeitraum |
-| Arbeitszahl | Lineare Regression über die Außentemperatur, Heiztage ab 2 kWh, gewichtet nach Wärme, begrenzt auf 1 … max. gemessener Wert |
+| Arbeitszahl | Kehrwert (Strom je kWh Wärme) als lineare Regression über die Außentemperatur, Heiztage ab 2 kWh, gewichtet nach Wärme, begrenzt auf 1 … max. gemessener Wert |
 | Strom pro Tag | Wärme / Arbeitszahl |
 
 Werte außerhalb der gemessenen Temperaturen sind extrapoliert (im Diagramm gestrichelt). Für eine Prognose braucht es mindestens 10 Heiztage. Standard sind wie in der Übersicht die letzten 12 kompletten Monate (sofern vorhanden), über Von/Bis lassen sich auch ältere Monate und der laufende Monat wählen. Das Diagramm zeigt +20 bis −15 °C, die Tabelle +15 bis −15 °C in 3-K-Schritten.
+
+## Energieausweis
+
+`/energieausweis` zeigt einen fiktiven Ausweis im Aufbau eines Verbrauchsausweises (kein amtliches Dokument nach GEG). Bewertet werden Heizung und Warmwasser für ein typisches Jahr, Kühlung wird nur ausgewiesen.
+
+| Größe | Modell |
+| --- | --- |
+| Heizung | Heizkennlinie der Prognosen über alle Messtage, angewendet auf die DWD-Tagesmittel der letzten 5 vollständigen Kalenderjahre (`WEATHER_YEARS`), Mittelwert der Jahre |
+| Warmwasser | Tagesmittel der Messtage × 365 |
+| Endenergie | WP-Strom für Heizung + Warmwasser / `HOUSE_AREA_M2`, bestimmt die Klasse (A+ bis H nach GEG Anlage 10) |
+| Primärenergie | Endenergie × 1,8 (Netzstrom nach GEG, ohne Abzug für eigenen PV-Strom) |
+| CO₂ | Endenergie × 0,56 kg/kWh |
+
+Die Seite braucht `HOUSE_AREA_M2`, mindestens 10 Heiztage und Temperaturen für mindestens ein vollständiges Kalenderjahr. Einmalig nachladen, lokal und auf dem Server: `python manage.py backfill --from 2021-01 --to 2025-12 --source dwd` (Zeitraum an das aktuelle Jahr anpassen). Die Spanne zwischen den Wetterjahren und der Anteil extrapolierter Heizwärme (Tage kälter als der kälteste Messtag) stehen unter „Erläuterungen zum Verfahren".
+
+Stammdaten (Gebäudetyp, Adresse, Baujahre, Wohnungen) kommen nur aus der `.env`: `BUILDING_TYPE`, `BUILDING_ADDRESS`, `BUILDING_YEAR`, `BUILDING_UNITS`, `HEATING_YEAR`. Leere Werte erscheinen als „–".
+
+Die Hauszeichnung (Makro `house` in `app/templates/_macros.html`) ist generiert. Maße, Blickwinkel, PV-Felder oder der Standort der Wärmepumpe stehen als 3D-Modell in `tools/house_svg.py`; nach einer Änderung `.venv/bin/python tools/house_svg.py` ausführen, das Skript schreibt das Makro neu.
 
 ## SAX-Felder
 

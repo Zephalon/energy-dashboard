@@ -49,6 +49,7 @@
   --series-grid_import: #f15a3a;
   --series-house: #e6f4f5;
   --series-hp_el: #6fd3e3;
+  --series-hp_heat: #f15a3a;
   --series-hp_share: #6fd3e3;
   --series-autarky: #e6f4f5;
   --series-self_use: #f3f0c4;
@@ -57,6 +58,8 @@
   --series-heat_dhw: #f3f0c4;
   --series-heat_cooling: #6fd3e3;
   --series-el_heating: #6fd3e3;
+  --series-temp_mean: #f15a3a;
+  --series-irradiation: #f3f0c4;
 
   --chart-text: var(--ob-dim);
   --chart-grid: rgb(128 168 176 / 0.22);
@@ -286,6 +289,113 @@ tbody tr:hover > * { background: rgb(111 211 227 / 0.08); }
 tfoot {
   color: var(--ob-cream);
   border-top: 2px solid var(--ob-dim);
+}
+
+/* ---------- Energy certificate ---------- */
+
+/* Class color from --t: cyan (0) over cream (0.5) to orange (1) */
+.escale-bands li,
+.eclass {
+  --tone-low: color-mix(in oklab, var(--ob-cyan), var(--ob-cream) calc(clamp(0, var(--t) * 2, 1) * 100%));
+  --tone: color-mix(in oklab, var(--tone-low), var(--ob-orange) calc(clamp(0, var(--t) * 2 - 1, 1) * 100%));
+}
+
+.eclass-value {
+  font-size: 5rem;
+  font-weight: 300;
+  line-height: 1;
+  color: var(--tone);
+}
+
+/* Bands share the width by their class range (--w), so marker positions (--value: 0..1) line up */
+.escale-bands { display: flex; }
+.escale-bands li {
+  flex: var(--w) 0 0;
+  min-width: 0;
+}
+.escale-label {
+  display: block;
+  margin-right: 2px;
+  padding-block: 0.3rem;
+  font-weight: 600;
+  text-align: center;
+  color: var(--tone);
+  background: color-mix(in oklab, var(--tone) 16%, transparent);
+  border-bottom: 3px solid var(--tone);
+}
+.is-current .escale-label {
+  color: var(--ob-bg);
+  background: var(--tone);
+}
+.escale-bound {
+  display: block;
+  margin-top: 0.25rem;
+  font-family: "Share Tech Mono", ui-monospace, monospace;
+  font-size: 0.75rem;
+  color: var(--ob-faint);
+}
+
+/* Marker row: a triangle at --value pointing at the bands, with its label beside it */
+.escale-marker {
+  position: relative;
+  height: 2rem;
+  font-size: 0.875rem;
+  color: var(--ob-dim);
+}
+.escale-marker::before,
+.escale-marker span {
+  position: absolute;
+  left: calc(var(--value) * 100%);
+}
+.escale-marker::before {
+  content: "";
+  width: 12px;
+  height: 9px;
+  translate: -50%;
+  background: var(--ob-bright);
+  clip-path: polygon(0 100%, 100% 100%, 50% 0);
+}
+.escale-marker span {
+  padding-inline: 0.8rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+.escale-marker strong { color: var(--ob-bright); }
+.escale-marker-top::before { top: 5px; }
+.escale-marker-top span { top: 4px; }
+.escale-marker-bottom::before {
+  bottom: 5px;
+  rotate: 180deg;
+}
+.escale-marker-bottom span { bottom: 4px; }
+.escale-marker-end span {
+  left: auto;
+  right: calc(100% - var(--value) * 100%);
+}
+
+/* Wireframe house illustration */
+.house {
+  width: 100%;
+  max-width: 26rem;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.house-line { stroke: var(--ob-cyan); stroke-width: 1.5; }
+.house-thin { stroke-width: 1; }
+.house-dim { stroke: var(--ob-faint); stroke-width: 1; }
+.house-solid { fill: var(--ob-panel); } /* hides lines behind a shape in front */
+.house-accent {
+  fill: rgb(243 240 196 / 0.2);
+  stroke: var(--ob-cream);
+  stroke-width: 1;
+}
+.house text {
+  fill: var(--ob-dim);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: var(--ob-label-spacing);
+  text-transform: uppercase;
 }
 
 /* ---------- Motion ---------- */
