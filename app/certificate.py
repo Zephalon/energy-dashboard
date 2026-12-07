@@ -13,6 +13,7 @@ from statistics import fmean
 from typing import Callable, NamedTuple
 
 from . import forecast, solar
+from .climate import WEATHER_YEARS, reference_years, year_span
 from .metrics import Chart, Stat, StatCard, chart_view, fmt, with_heat_fallback
 
 # Efficiency classes by final energy in kWh/(m²·a): (label, inclusive upper bound), GEG Anlage 10
@@ -20,8 +21,6 @@ CLASSES = (("A+", 30), ("A", 50), ("B", 75), ("C", 100), ("D", 130), ("E", 160),
 SCALE_MAX = 275  # display end of the open-ended last class
 PRIMARY_FACTOR = 1.8  # grid electricity, non-renewable share (GEG Anlage 4)
 CO2_FACTOR = 0.56  # kg CO2 equivalent per kWh grid electricity (GEG Anlage 9)
-WEATHER_YEARS = 5  # latest complete calendar years with temperatures
-MIN_YEAR_DAYS = 360
 YEAR_DAYS = 365
 MONTHS = range(1, 13)
 MONTH_LABELS = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
@@ -89,7 +88,7 @@ class TypicalYear:
 
     @property
     def span(self) -> str:
-        return f"{self.years[0].year}–{self.years[-1].year}" if len(self.years) > 1 else self.years[0].year
+        return year_span([y.year for y in self.years])
 
     @property
     def months(self) -> tuple[Usage, ...]:
@@ -179,8 +178,7 @@ def _weather_years(
             tuple((total(heat, m), total(el, m), total(pv, m)) for m in MONTHS),
         )
 
-    complete = sorted(y for y, values in by_year.items() if y < current_year and len(values) >= MIN_YEAR_DAYS)
-    return tuple(weather_year(year, by_year[year]) for year in complete[-WEATHER_YEARS:])
+    return tuple(weather_year(year, by_year[year]) for year in reference_years((d.day for d in days), current_year))
 
 
 def _measured(days: list[dict[str, float]], mode: str) -> tuple[float, float]:

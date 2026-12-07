@@ -12,6 +12,7 @@
     irr: { scale: 1, digits: 1, tick: 0 },
   };
   const DENSE = 40; // hide points above this many labels, they would overlap
+  const REFERENCE = { borderDash: [4, 4], borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 0 }; // reference series
   const AXIS_WIDTH = 56; // fixed y axis width of a chart and its context chart, so both plot areas line up
   const canvases = document.querySelectorAll("canvas[data-chart]");
   const toggles = document.querySelectorAll("[data-resolution]");
@@ -52,6 +53,7 @@
               pointRadius,
               pointHoverRadius: 4,
               spanGaps: false,
+              ...(s.ref && REFERENCE),
             };
           }),
         },
