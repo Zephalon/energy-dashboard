@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import card, energy_scale, facts, house, section_title, site_header, stat_card, sync_footer, table_card %}
+{% from "_macros.html" import card, energy_scale, facts, house, link_group, page_main, section_title, site_header, stat_card, sync_footer, table_card %}
 {% block title %}Energieausweis · Energie{% endblock %}
 
 {% set unit = 'kWh/(m²·a)' %}
@@ -19,7 +19,7 @@
 {% block body %}
 {{ site_header('views.certificate_page') }}
 
-<main class="mx-auto max-w-7xl space-y-8 p-4">
+<main class="{{ page_main }}" data-live>
   {% if cert %}
   {% set rated = cert.bands | selectattr('current') | first %}
   <section class="space-y-4">
@@ -36,7 +36,10 @@
   </section>
 
   <section class="space-y-4">
-    {{ section_title('Energieverbrauch', 'Typisches Jahr ' ~ cert.span) }}
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      {{ section_title('Energieverbrauch', 'Typisches Jahr ' ~ cert.span) }}
+      {% if pv_options | length > 1 %}{{ link_group('Anrechnung von PV-Strom', pv_options) }}{% endif %}
+    </div>
 
     {% call card() %}
     <div class="grid items-center gap-x-8 gap-y-4 md:grid-cols-[auto_1fr]">
@@ -47,7 +50,7 @@
       {{ energy_scale(cert.bands, cert.markers, unit) }}
     </div>
     <p class="mt-4 flex flex-wrap items-baseline justify-between gap-x-4 border-t border-slate-200 pt-3">
-      <span class="panel-title text-sm text-slate-500">Endenergieverbrauch dieses Gebäudes</span>
+      <span class="panel-title text-sm text-slate-500">Endenergieverbrauch dieses Gebäudes{{ ' nach PV-Anrechnung' if cert.pv_mode }}</span>
       <span class="text-xl font-semibold tabular-nums">{{ cert.final | fmt('dec') }} <span class="text-sm font-normal text-slate-500">{{ unit }}</span></span>
     </p>
     {% endcall %}
@@ -96,10 +99,21 @@
   <footer class="space-y-1 text-sm text-slate-500">
     {{ sync_footer(sync_info) }}
     {% if cert %}
+    {% if cert.pv_mode %}
+    <p>Endenergie = (WP-Strom für Heizung und Warmwasser − angerechneter PV-Strom) / Bezugsfläche. Primärenergie = Endenergie × {{ primary_factor | fmt('dec') }}, CO₂ = Endenergie × {{ co2_factor | fmt('money') }} kg/kWh (Faktoren für Netzstrom nach GEG).</p>
+    {% if cert.pv_mode == 'real' %}
+    <p>PV-Anrechnung praxisnah als Tagesbilanz: je Tag höchstens der gesamte Hausverbrauch (WP-Strom + Ø übriger Verbrauch der Messtage), multipliziert mit dem gemessenen Nutzungsgrad für Akkugrenzen und Verluste. Die Wärmepumpe erhält den PV-Strom anteilig nach ihrem Anteil am Tagesverbrauch. Der übrige Verbrauch ist ein Jahresmittel aus {{ cert.self_use.days }} Messtagen, also ohne Jahresgang.
+    {%- else %}
+    <p>PV-Anrechnung als Monatsbilanz in Anlehnung an GEG § 23: je Kalendermonat höchstens der WP-Strom des Monats, Überschüsse verfallen. Haushaltsstrom und Akku bleiben außen vor, der tatsächlich zeitgleich genutzte PV-Anteil ist kleiner (siehe „PV (praxisnah)").
+    {%- endif %}
+      PV-Ertrag aus dem PV-Modell der Prognosen-Seite je Wetterjahr. Das GEG rechnet nur auf die Primärenergie des Bedarfsausweises an, der Abzug von der Endenergie und damit die Klasse sind hier eine Vereinfachung. Stromkosten ohne entgangene Einspeisevergütung.</p>
+    {% else %}
     <p>Endenergie = WP-Strom für Heizung und Warmwasser / Bezugsfläche. Primärenergie = Endenergie × {{ primary_factor | fmt('dec') }}, CO₂ = Endenergie × {{ co2_factor | fmt('money') }} kg/kWh (Faktoren für Netzstrom nach GEG, ohne Abzug für eigenen PV-Strom).</p>
+    {% endif %}
     <p>Heizung: Heizkennlinie der Prognosen-Seite über alle Messtage, angewendet auf die DWD-Tagesmittel der Jahre {{ cert.span }}, Mittelwert der Jahre. Warmwasser: Tagesmittel der Messtage × 365. Kühlung fließt nicht in die Einstufung ein.</p>
     <p>Klassen nach GEG Anlage 10. Bezugsfläche ist die Wohnfläche aus <code>HOUSE_AREA_M2</code>, ein amtlicher Ausweis rechnet mit der meist größeren Gebäudenutzfläche A<sub>N</sub>.</p>
     {% endif %}
   </footer>
 </main>
+<script src="{{ url_for('static', filename='live.js') }}" defer></script>
 {% endblock %}

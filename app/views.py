@@ -4,7 +4,7 @@ import hmac
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
-from flask import Blueprint, abort, jsonify, render_template, request
+from flask import Blueprint, abort, jsonify, render_template, request, url_for
 
 from . import certificate, climate, forecast, metrics, solar, sync
 from .db import current_store
@@ -128,7 +128,11 @@ def forecast_page():
 def certificate_page():
     settings, store = current_settings(), current_store()
     today = sync.local_today(settings)
-    cert = certificate.build(store.daily("0000", "9999"), sync.complete_before(settings, store), settings.house_area_m2)
+    has_pv = "sax" in settings.sources
+    cert = certificate.build(
+        store.daily("0000", "9999"), sync.complete_before(settings, store), settings.house_area_m2,
+        settings.pv_correction_factor if has_pv else None, request.args.get("pv"),
+    )
     context = {
         "sync_info": _sync_info(settings, store),
         "cert": cert,
@@ -137,7 +141,6 @@ def certificate_page():
         "weather_years": certificate.WEATHER_YEARS,
     }
     if cert:
-        has_pv = "sax" in settings.sources
         renewables = ["Umweltwärme (Wärmepumpe)"] + ["Photovoltaik"] * has_pv
         context.update(
             # Master data comes from the environment only, missing values show as "–"
@@ -152,6 +155,10 @@ def certificate_page():
                 ("Erneuerbare Energien", ", ".join(renewables)),
             ],
             has_pv=has_pv,
+            pv_options=[
+                (url_for("views.certificate_page", pv=key), label, cert.pv_mode == key)
+                for key, label in ((None, "Ohne PV"), *cert.pv_modes)
+            ],
             stats=certificate.stats(cert, settings.electricity_price),
             method=certificate.method_stats(cert),
             primary_factor=certificate.PRIMARY_FACTOR,

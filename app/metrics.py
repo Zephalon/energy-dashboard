@@ -129,7 +129,6 @@ class Chart:
     bars: bool = False  # grouped bars instead of lines
     # Context series (e.g. weather) in a slim chart below, sharing the x axis; one kind, like keys
     context: tuple[str, ...] = ()
-    needs_context: bool = False  # chart is pointless without its context, dropped when that is unavailable
 
     @property
     def bar(self) -> bool:
@@ -137,8 +136,7 @@ class Chart:
 
 
 CHARTS = (
-    Chart("Energie", ("pv", "grid_import", "house", "hp_el")),
-    Chart("PV-Erzeugung", ("pv",), context=("irradiation", "irradiation_norm"), needs_context=True),
+    Chart("Energie", ("pv", "grid_import", "house", "hp_el"), context=("irradiation", "irradiation_norm")),
     Chart("WP erzeugte Energie nach Nutzung", ("heat_heating", "heat_dhw", "heat_cooling"), stacked=True),
     Chart("WP-Arbeitszahl", ("cop",), context=("temp_mean", "temp_norm")),
     Chart("Quoten", ("hp_share", "autarky", "self_use")),
@@ -152,7 +150,6 @@ def charts(weather: bool, normals: bool = True) -> tuple[Chart, ...]:
     return tuple(
         replace(c, context=tuple(k for k in c.context if weather and not COLUMNS[k].ref))
         for c in CHARTS
-        if weather or not c.needs_context
     )
 
 

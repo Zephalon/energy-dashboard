@@ -2,19 +2,24 @@
 
 Follows the structure of a German consumption certificate (Verbrauchsausweis): heating plus hot water,
 rated by final energy per m² and year. Cooling is reported but not rated.
+
+Optionally the building's own PV electricity is deducted (PV_MODES):
+- geg: monthly balance of GEG § 23, per calendar month at most the electricity the rated uses need.
+- real: daily balance against the whole house consumption, scaled by the measured utilisation; the heat pump
+  gets the PV in proportion to its share of the day's consumption.
 """
 
 from __future__ import annotations
 
 import calendar
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import fmean
 from typing import Callable, NamedTuple
 
 from . import forecast, solar
 from .climate import WEATHER_YEARS, reference_years, year_span
-from .metrics import Chart, Stat, StatCard, chart_view, fmt, with_heat_fallback
+from .metrics import Chart, Stat, StatCard, chart_view, derive, fmt, with_heat_fallback
 
 # Efficiency classes by final energy in kWh/(m²·a): (label, inclusive upper bound), GEG Anlage 10
 CLASSES = (("A+", 30), ("A", 50), ("B", 75), ("C", 100), ("D", 130), ("E", 160), ("F", 200), ("G", 250), ("H", None))
@@ -25,6 +30,7 @@ YEAR_DAYS = 365
 MONTHS = range(1, 13)
 MONTH_LABELS = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
 MONTH_DAYS = tuple(calendar.monthrange(2001, m)[1] for m in MONTHS)  # non-leap year, sums to YEAR_DAYS
+PV_MODES = (("geg", "PV (nach § 23)"), ("real", "PV (praxisnah)"))  # (key, label) of the PV deductions
 
 
 @dataclass(frozen=True)
@@ -64,6 +70,7 @@ class WeatherYear:
     el: float
     degree_days: float
     extrapolated_heat: float  # heat on days colder than any measured day
+    pv_used: float  # PV the rated uses consume under the daily balance (see SelfUse); 0 without one
     months: tuple[tuple[float, float, float], ...]  # (heat, el, pv) per calendar month, heat and el sum to the year
 
 
@@ -78,6 +85,15 @@ class WeatherDay(NamedTuple):
 
 
 @dataclass(frozen=True)
+class SelfUse:
+    """Measured basis of the daily PV balance."""
+
+    household: float  # kWh per day besides heating and hot water (incl. cooling)
+    utilisation: float  # self-supplied energy / min(PV, consumption) per day; covers battery limits and losses
+    days: int
+
+
+@dataclass(frozen=True)
 class TypicalYear:
     rows: tuple[Usage, ...]  # heating, hot water
     total: Usage
@@ -85,6 +101,7 @@ class TypicalYear:
     years: tuple[WeatherYear, ...]
     model: forecast.Model
     pv_model: solar.Model | None
+    self_use: SelfUse | None
 
     @property
     def span(self) -> str:
@@ -113,10 +130,36 @@ class TypicalYear:
 @dataclass(frozen=True)
 class Certificate(TypicalYear):
     area: float
+    pv_mode: str | None = None  # key of PV_MODES: deduct own PV electricity
+
+    @property
+    def pv_modes(self) -> tuple[tuple[str, str], ...]:
+        """The PV deductions the data allows."""
+        available = {"geg": self.pv_model, "real": self.pv_model and self.self_use}
+        return tuple((key, label) for key, label in PV_MODES if available[key])
+
+    def year_credit(self, y: WeatherYear) -> float:
+        """PV electricity deducted in one weather year."""
+        if self.pv_mode not in dict(self.pv_modes):
+            return 0.0
+        if self.pv_mode == "real":
+            return y.pv_used
+        # Per month at most the demand of heating and hot water
+        _, dhw = self.rows
+        return sum(min(pv, el + dhw.el * days / YEAR_DAYS) for (_, el, pv), days in zip(y.months, MONTH_DAYS))
+
+    @property
+    def credit(self) -> float:
+        return fmean(self.year_credit(y) for y in self.years)
+
+    @property
+    def grid_el(self) -> float:
+        """Rated electricity: heat pump demand minus the PV credit."""
+        return self.total.el - self.credit
 
     @property
     def final(self) -> float:
-        return self.total.el / self.area
+        return self.grid_el / self.area
 
     @property
     def primary(self) -> float:
@@ -147,9 +190,10 @@ def classify(final: float) -> str:
 
 
 def _weather_years(
-    days: list[WeatherDay], model: forecast.Model, pv_model: solar.Model | None, current_year: str
+    days: list[WeatherDay], model: forecast.Model, pv_model: solar.Model | None, current_year: str,
+    dhw_el: float, self_use: SelfUse | None,
 ) -> tuple[WeatherYear, ...]:
-    """The models applied to every complete calendar year, scaled to 365 days."""
+    """The models applied to every complete calendar year, scaled to 365 days. dhw_el: hot water electricity per day."""
     by_year: dict[str, list[WeatherDay]] = defaultdict(list)
     for d in days:
         by_year[d.day[:4]].append(d)
@@ -163,6 +207,15 @@ def _weather_years(
     def pv(d: WeatherDay) -> float | None:
         return pv_model.pv(d.day, d.irradiation) if pv_model and d.irradiation is not None else None
 
+    def pv_used(d: WeatherDay) -> float | None:
+        """Daily balance: the usable PV, split by the rated share of the day's consumption."""
+        produced = pv(d)
+        if produced is None or not self_use:
+            return None
+        rated = el(d) + dhw_el
+        consumption = rated + self_use.household
+        return self_use.utilisation * min(produced, consumption) * rated / consumption if consumption else 0.0
+
     def weather_year(year: str, values: list[WeatherDay]) -> WeatherYear:
         def total(per_day: Callable[[WeatherDay], float | None], month: int | None = None) -> float:
             """Scaled to the days with a value, so single missing days do not lower the year"""
@@ -175,6 +228,7 @@ def _weather_years(
             total(el),
             total(lambda d: max(0.0, model.balance - d.temp)),
             total(lambda d: heat(d) if d.temp < model.temp_min else 0.0),
+            total(pv_used),
             tuple((total(heat, m), total(el, m), total(pv, m)) for m in MONTHS),
         )
 
@@ -184,6 +238,19 @@ def _weather_years(
 def _measured(days: list[dict[str, float]], mode: str) -> tuple[float, float]:
     """(heat, electricity) sums of one heat pump mode"""
     return tuple(sum(d.get(f"{energy}_{mode}", 0.0) for d in days) for energy in ("heat", "el"))
+
+
+def _self_use(days: list[dict[str, float]], pv_factor: float) -> SelfUse | None:
+    """days: complete heat pump days; only those with all PV, grid and battery values count."""
+    rows = [v for raw in days if (v := derive(raw, pv_factor))["house"] is not None and v["hp_el_heat"] is not None]
+    balance = sum(min(v["pv"], v["house"]) for v in rows)
+    if not balance:
+        return None
+    return SelfUse(
+        max(0.0, fmean(v["house"] - v["hp_el_heat"] for v in rows)),
+        min(1.0, sum(v["house"] - v["grid_import"] for v in rows) / balance),
+        len(rows),
+    )
 
 
 def typical_year(
@@ -205,10 +272,14 @@ def typical_year(
         for day, raw in sorted(daily.items())
         if forecast.TEMP_METRIC in raw
     ]
-    years = _weather_years(weather, model, pv_model, today[:4])
     # Complete days with heat pump data, same rule as forecast.points
     hp_days = [with_heat_fallback(raw) for day, raw in measured.items() if day < today and any(k.startswith("el_") for k in raw)]
-    if not years or not hp_days:
+    if not hp_days:
+        return None
+    dhw_heat, dhw_el = _measured(hp_days, "dhw")
+    self_use = _self_use(hp_days, pv_factor) if pv_model else None
+    years = _weather_years(weather, model, pv_model, today[:4], dhw_el / len(hp_days), self_use)
+    if not years:
         return None
 
     heating = Usage(
@@ -216,7 +287,6 @@ def typical_year(
         f"Heizkennlinie × Tagestemperaturen {years[0].year}–{years[-1].year}",
     )
     factor = YEAR_DAYS / len(hp_days)
-    dhw_heat, dhw_el = _measured(hp_days, "dhw")
     dhw = Usage("Warmwasser", dhw_heat * factor, dhw_el * factor, f"Ø aus {len(hp_days)} Messtagen × {YEAR_DAYS}")
     cool_heat, cool_el = _measured(hp_days, "cooling")
     return TypicalYear(
@@ -226,12 +296,19 @@ def typical_year(
         years=years,
         model=model,
         pv_model=pv_model,
+        self_use=self_use,
     )
 
 
-def build(daily: dict[str, dict[str, float]], today: str, area: float | None) -> Certificate | None:
-    year = typical_year(daily, today) if area else None
-    return Certificate(**vars(year), area=area) if year else None
+def build(
+    daily: dict[str, dict[str, float]], today: str, area: float | None, pv_factor: float | None = None, pv_mode: str | None = None
+) -> Certificate | None:
+    """pv_factor: see typical_year; pv_mode: key of PV_MODES, ignored when the data does not allow it."""
+    year = typical_year(daily, today, pv_factor) if area else None
+    if not year:
+        return None
+    cert = Certificate(**vars(year), area=area, pv_mode=pv_mode)
+    return cert if pv_mode is None or pv_mode in dict(cert.pv_modes) else replace(cert, pv_mode=None)
 
 
 def year_chart(year: TypicalYear) -> dict:
@@ -259,11 +336,13 @@ def stats(c: Certificate, price: float | None) -> list[StatCard]:
     total = c.total
     annual = [
         Stat("WP-Strom", total.el, "kwh", "kWh"),
+        # Also without a deduction, so the rows stay the same when switching the PV mode
+        *((Stat("davon PV angerechnet", c.credit, "kwh", "kWh", c.credit / total.el),) if c.pv_modes else ()),
         Stat("Wärme erzeugt", total.heat, "kwh", "kWh"),
-        Stat("CO₂-Emissionen", total.el * CO2_FACTOR, "kwh", "kg"),
+        Stat("CO₂-Emissionen", c.grid_el * CO2_FACTOR, "kwh", "kg"),
     ]
     if price:
-        annual.append(Stat("Stromkosten", total.el * price, "kwh", "€"))
+        annual.append(Stat("Stromkosten", c.grid_el * price, "kwh", "€"))
     return [
         StatCard("Kennwerte je m²", (
             Stat("Endenergie", c.final, "dec", per_m2),
@@ -282,7 +361,7 @@ def stats(c: Certificate, price: float | None) -> list[StatCard]:
 def method_stats(c: Certificate) -> list[StatCard]:
     """How the typical year was derived, incl. the spread between weather years."""
     heating, dhw = c.rows
-    finals = [(y.el + dhw.el) / c.area for y in c.years]
+    finals = [(y.el + dhw.el - c.year_credit(y)) / c.area for y in c.years]
     return [
         StatCard(f"Typisches Jahr {c.span}", (
             Stat("Wetterjahre", len(c.years), "kwh", ""),
@@ -293,4 +372,9 @@ def method_stats(c: Certificate) -> list[StatCard]:
         ), f"Extrapoliert: Tage kälter als der kälteste Messtag ({fmt(c.model.temp_min, 'dec')} °C)".replace("-", "−")),
         StatCard("Heizstrom je Wetterjahr", tuple(Stat(y.year, y.el, "kwh", "kWh") for y in c.years), "Heizkennlinie auf die Tagesmittel des Jahres angewendet"),
         *forecast.stats(c.model),
+        *((StatCard("PV-Eigennutzung", (
+            Stat("Übriger Verbrauch je Tag", c.self_use.household, "dec", "kWh"),
+            Stat("Nutzungsgrad Tagesbilanz", c.self_use.utilisation, "pct", "%"),
+            Stat("Messtage", c.self_use.days, "kwh", ""),
+        ), "Nutzungsgrad: selbst gedeckter Verbrauch / min(PV, Verbrauch) je Tag, deckt Akkugrenzen und Verluste ab"),) if c.pv_mode == "real" else ()),
     ]

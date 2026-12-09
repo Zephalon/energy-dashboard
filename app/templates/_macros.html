@@ -18,6 +18,8 @@
 {% endmacro %}
 
 {% set field = 'rounded-md border border-slate-300 bg-white p-2 focus:border-slate-500 focus:outline-none' %}
+{# Content column of the pages below the header #}
+{% set page_main = 'mx-auto max-w-7xl space-y-8 px-4 pt-8 pb-4 md:pt-10' %}
 
 {% macro labeled(label, extra='') %}
 <label class="block text-sm {{ extra }}">
@@ -47,6 +49,14 @@
   {{ button(text, attrs={'type': 'button', attr: value, 'aria-pressed': 'true' if value == selected else 'false'}) }}
   {% endfor %}
 </div>
+{% endmacro %}
+
+{# Group of links styled as toggle buttons, for states the server renders; options: (href, label, current).
+   Inside a [data-live] region live.js switches without a reload. #}
+{% macro link_group(label, options) %}
+<nav class="flex flex-wrap gap-2" aria-label="{{ label }}" data-live-nav>
+  {% for href, text, current in options %}{{ button(text, href=href, current=current, extra='whitespace-nowrap') }}{% endfor %}
+</nav>
 {% endmacro %}
 
 {# months: list of metrics.Period, values are YYYY-MM keys #}
