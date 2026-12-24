@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from flask import Blueprint, abort, jsonify, render_template, request
 
-from . import certificate, forecast, metrics, solar, sync
+from . import certificate, climate, forecast, metrics, solar, sync
 from .db import current_store
 from .settings import current_settings
 
@@ -47,9 +47,10 @@ def index():
     # Daily chart view without the running (incomplete) day
     first, last = metrics.month_days(start, end)
     last = min(last, today - timedelta(days=1))
-    days = metrics.build_days(
-        store.daily(first.isoformat(), last.isoformat()), first, last, settings.pv_correction_factor
-    )
+    measured = store.daily(first.isoformat(), last.isoformat())
+    days = metrics.build_days(measured, first, last, settings.pv_correction_factor)
+    # Weather normals: the same calendar days of the reference years before the selection
+    normals = climate.normals(store.daily("0000", "9999"), start[:4]) if context["weather"] else None
     stats, stats_basis = metrics.range_stats(selection, settings.house_area_m2, settings.electricity_price)
     return render_template(
         "months.html",
@@ -60,7 +61,17 @@ def index():
         is_default=(start, end) == default,
         default_months=metrics.DEFAULT_MONTHS,
         kpis=metrics.kpis(selection.total),
-        chart=metrics.chart_data(selection, days, metrics.charts(context["weather"])),
+        chart=metrics.chart_data(
+            selection,
+            days,
+            metrics.charts(context["weather"], bool(normals)),
+            climate.chart_rows(normals, measured, first, last) if normals else None,
+            normals.titles if normals else None,
+        ),
+        normals=normals,
+        weather_cmp=climate.compare(normals, measured) if normals else [],
+        smooth_days=climate.SMOOTH_DAYS,
+        hdd_base=climate.HDD_BASE,
         stats=stats,
         stats_basis=stats_basis,
         **context,

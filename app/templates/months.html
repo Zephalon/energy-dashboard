@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import card, chart_card, chart_scripts, kpi, range_form, row, section_title, site_header, stat_card, sync_footer, table_card, toggle_group %}
+{% from "_macros.html" import card, chart_card, chart_scripts, kpi, range_form, row, section_title, site_header, stat_card, sync_footer, table_card, toggle_group, weather_strip %}
 {% block body %}
 {{ site_header('views.index') }}
 
@@ -19,6 +19,7 @@
       <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {% for c in stats %}{{ stat_card(c) }}{% endfor %}
       </div>
+      {% if weather_cmp %}{{ weather_strip(weather_cmp, normals.span) }}{% endif %}
       <p class="text-sm text-slate-500">Basis: {{ stats_basis }}</p>
     </div>
 
@@ -68,6 +69,7 @@
     <p>WP-Strom gesamt = Heizen + Warmwasser + Kühlung. Wärme erzeugt und Arbeitszahl (= Wärme / Strom) beziehen sich nur auf Heizen + Warmwasser, ohne Kühlung.</p>
     <p>Tagesansicht im Verlauf ohne den laufenden Tag.</p>
     {% if weather %}<p>Wetter (DWD): Außentemperatur als Tagesmittel, im Monat gemittelt. Globalstrahlung auf die horizontale Fläche, summiert.</p>{% endif %}
+    {% if normals %}<p>Wettervergleich: dieselben Kalendertage der DWD-Jahre {{ normals.span }}, nur Tage mit Messwert im Zeitraum. Skala: Mittel der Jahre in der Mitte, ein Punkt je Jahr auf der Spanne der Jahre. Heizgradtage = Summe von max(0, {{ hdd_base | fmt }} °C − Tagesmittel). Im Verlauf gestrichelt: Mittel der Jahre, in der Tagesansicht über ±{{ smooth_days }} Tage geglättet.</p>{% endif %}
     {% if pv_factor != 1 %}<p>PV-Erzeugung inkl. Korrekturfaktor × {{ pv_factor | fmt('ratio') }}.</p>{% endif %}
   </footer>
 </main>

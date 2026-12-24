@@ -20,6 +20,7 @@ class Column:
     label: str
     kind: str = "kwh"  # kwh | pct | ratio | temp | irr
     kpi_label: str = ""
+    ref: bool = False  # reference series in charts: dashed line without points
 
     @property
     def title(self) -> str:
@@ -66,6 +67,9 @@ CHART_COLUMNS = (  # chart-only series, not shown in the table
     Column("heat_cooling", "Kühlung"),
     Column("temp_mean", "Außentemperatur", "temp"),  # daily mean; months: mean of the days
     Column("irradiation", "Globalstrahlung", "irr"),  # daily and monthly sum
+    # Normals of the reference years (see climate.py); the charts name the years in the title
+    Column("temp_norm", "Ø Vorjahre", "temp", ref=True),
+    Column("irradiation_norm", "Ø Vorjahre", "irr", ref=True),
 )
 MEAN_KEYS = ("temp_mean",)  # not summed per month (see db.NON_ENERGY), averaged over the days instead
 COLUMNS = {c.key: c for c in (*(c for g in GROUPS for c in g.columns), *CHART_COLUMNS)}
@@ -134,18 +138,22 @@ class Chart:
 
 CHARTS = (
     Chart("Energie", ("pv", "grid_import", "house", "hp_el")),
-    Chart("PV-Erzeugung", ("pv",), context=("irradiation",), needs_context=True),
+    Chart("PV-Erzeugung", ("pv",), context=("irradiation", "irradiation_norm"), needs_context=True),
     Chart("WP erzeugte Energie nach Nutzung", ("heat_heating", "heat_dhw", "heat_cooling"), stacked=True),
-    Chart("WP-Arbeitszahl", ("cop",), context=("temp_mean",)),
+    Chart("WP-Arbeitszahl", ("cop",), context=("temp_mean", "temp_norm")),
     Chart("Quoten", ("hp_share", "autarky", "self_use")),
 )
 
 
-def charts(weather: bool) -> tuple[Chart, ...]:
-    """Overview charts; without weather data the context series are dropped."""
-    if weather:
+def charts(weather: bool, normals: bool = True) -> tuple[Chart, ...]:
+    """Overview charts; without weather data the context series are dropped, without normals their reference series."""
+    if weather and normals:
         return CHARTS
-    return tuple(replace(c, context=()) for c in CHARTS if not c.needs_context)
+    return tuple(
+        replace(c, context=tuple(k for k in c.context if weather and not COLUMNS[k].ref))
+        for c in CHARTS
+        if weather or not c.needs_context
+    )
 
 
 @dataclass
@@ -326,9 +334,13 @@ def month_days(start: str, end: str) -> tuple[date, date]:
     return first, date(y, m, calendar.monthrange(y, m)[1])
 
 
+Rows = list[dict[str, float | None]]
+Days = list[tuple[str, dict[str, float | None]]]  # (YYYY-MM-DD, values), oldest first
+
+
 def build_days(
     daily: dict[str, dict[str, float]], first: date, last: date, pv_factor: float = 1.0
-) -> list[tuple[str, dict[str, float | None]]]:
+) -> Days:
     """Every calendar day in [first, last], oldest first; days without data stay empty (gaps in charts)."""
     days = []
     day = first
@@ -339,16 +351,21 @@ def build_days(
     return days
 
 
-def _plot(keys: tuple[str, ...], rows: list[dict[str, float | None]]) -> dict:
+def _plot(keys: tuple[str, ...], rows: Rows, titles: dict[str, str]) -> dict:
     """Kind, unit and series of one chart; all keys share the kind of the first."""
     return {
         "kind": COLUMNS[keys[0]].kind,
         "unit": COLUMNS[keys[0]].unit,
-        "series": [{"key": k, "label": COLUMNS[k].title, "values": [r.get(k) for r in rows]} for k in keys],
+        "series": [
+            {"key": k, "label": titles.get(k, COLUMNS[k].title), "ref": COLUMNS[k].ref, "values": [r.get(k) for r in rows]}
+            for k in keys
+        ],
     }
 
 
-def chart_view(labels: list[str], rows: list[dict[str, float | None]], charts: tuple[Chart, ...] = CHARTS) -> dict:
+def chart_view(labels: list[str], rows: Rows, charts: tuple[Chart, ...] = CHARTS, titles: dict[str, str] | None = None) -> dict:
+    """titles: series labels by key that replace the column titles"""
+    titles = titles or {}
     return {
         "labels": labels,
         "charts": [
@@ -356,15 +373,15 @@ def chart_view(labels: list[str], rows: list[dict[str, float | None]], charts: t
                 "title": c.title,
                 "stacked": c.stacked,
                 "bar": c.bar,
-                **_plot(c.keys, rows),
-                "context": {"title": COLUMNS[c.context[0]].title, **_plot(c.context, rows)} if c.context else None,
+                **_plot(c.keys, rows, titles),
+                "context": {"title": COLUMNS[c.context[0]].title, **_plot(c.context, rows, titles)} if c.context else None,
             }
             for c in charts
         ],
     }
 
 
-def _month_means(days: list[tuple[str, dict[str, float | None]]]) -> dict[str, dict[str, float]]:
+def _month_means(days: Days) -> dict[str, dict[str, float]]:
     """{YYYY-MM: {key: mean over the days with a value}} for MEAN_KEYS"""
     values: dict[tuple[str, str], list[float]] = {}
     for day, v in days:
@@ -378,15 +395,23 @@ def _month_means(days: list[tuple[str, dict[str, float | None]]]) -> dict[str, d
 
 
 def chart_data(
-    selection: Selection, days: list[tuple[str, dict[str, float | None]]], charts: tuple[Chart, ...] = CHARTS
+    selection: Selection,
+    days: Days,
+    charts: tuple[Chart, ...] = CHARTS,
+    extra: dict[str, dict[str, float]] | None = None,
+    titles: dict[str, str] | None = None,
 ) -> dict:
-    """Monthly and (if any) daily chart views; short ranges preselect the daily view."""
+    """Monthly and (if any) daily chart views; short ranges preselect the daily view.
+
+    extra: more values per row, keyed by month (YYYY-MM) or day (YYYY-MM-DD); titles: see chart_view.
+    """
     months = selection.months[::-1]
     means = _month_means(days)
-    rows = [{**m.values, **means.get(m.key, {})} for m in months]
-    views = {"month": chart_view([m.label for m in months], rows, charts)}
+    extra = extra or {}
+    rows = [{**m.values, **means.get(m.key, {}), **extra.get(m.key, {})} for m in months]
+    views = {"month": chart_view([m.label for m in months], rows, charts, titles)}
     if days:
-        views["day"] = chart_view([day_label(k) for k, _ in days], [v for _, v in days], charts)
+        views["day"] = chart_view([day_label(k) for k, _ in days], [{**v, **extra.get(k, {})} for k, v in days], charts, titles)
     daily = "day" in views and len(selection.months) <= DAILY_MAX_MONTHS
     return {"views": views, "default": "day" if daily else "month"}
 

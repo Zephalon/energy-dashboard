@@ -18,6 +18,7 @@ Kleine, passwortgeschützte Flask-App für das eigene Zuhause. Sie holt Tageswer
 
 - Monatsübersicht für einen frei wählbaren Zeitraum mit Kennzahlen (Hausverbrauch, Arbeitszahl, Autarkie, Eigenverbrauch …)
 - Diagramme (Chart.js) für den gewählten Zeitraum
+- Wettervergleich: Außentemperatur, Heizgradtage und Globalstrahlung des Zeitraums gegen dieselben Kalendertage der letzten fünf vollständigen DWD-Jahre, als Skala in der Übersicht und als gestrichelte Linie im Verlauf
 - Prognosen: täglicher Heizbedarf (Wärme und WP-Strom) für +20 … −15 °C Außentemperatur, abgeleitet aus Tagesdaten und DWD-Temperaturen, dazu ein typisches Jahr mit WP-Strom, Wärme und PV-Erzeugung je Monat
 - Energieausweis: fiktiver Verbrauchsausweis mit Effizienzklasse, modelliert für ein typisches Wetterjahr
 - Synchronisation per HTTP-Endpoint oder CLI, mit Max-Alter pro Quelle und Datei-Lock
@@ -41,6 +42,7 @@ app/
   metrics.py           Monatsaggregation, abgeleitete Kennzahlen, Spalten- und Chartdefinition
   views.py             Übersicht (/), Prognosen (/prognosen), Energieausweis (/energieausweis) und Sync-Endpoint (/sync)
   forecast.py          Heizkennlinie: Heizwärme und WP-Strom über der Außentemperatur
+  climate.py           Wettervergleich: Mittel der DWD-Vergleichsjahre, Abweichung des Zeitraums
   certificate.py       Energieausweis: typisches Jahr, Kennwerte je m², Effizienzklasse
   sources/sax.py       SAX-Power-API
   sources/vaillant.py  myVAILLANT über myPyllant

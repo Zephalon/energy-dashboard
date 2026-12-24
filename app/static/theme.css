@@ -60,6 +60,8 @@
   --series-el_heating: #6fd3e3;
   --series-temp_mean: #f15a3a;
   --series-irradiation: #f3f0c4;
+  --series-temp_norm: #a9c6cb;
+  --series-irradiation_norm: #a9c6cb;
 
   --chart-text: var(--ob-dim);
   --chart-grid: rgb(128 168 176 / 0.22);
@@ -352,7 +354,7 @@ tfoot {
   width: 12px;
   height: 9px;
   translate: -50%;
-  background: var(--ob-bright);
+  background: var(--mark, var(--ob-bright));
   clip-path: polygon(0 100%, 100% 100%, 50% 0);
 }
 .escale-marker span {
@@ -360,7 +362,7 @@ tfoot {
   line-height: 1;
   white-space: nowrap;
 }
-.escale-marker strong { color: var(--ob-bright); }
+.escale-marker strong { color: var(--mark, var(--ob-bright)); }
 .escale-marker-top::before { top: 5px; }
 .escale-marker-top span { top: 4px; }
 .escale-marker-bottom::before {
@@ -371,6 +373,71 @@ tfoot {
 .escale-marker-end span {
   left: auto;
   right: calc(100% - var(--value) * 100%);
+}
+
+/* ---------- Deviation scale ---------- */
+
+/* Marker color by direction of the deviation; without a tone class the markers stay bright */
+.tone-warm { --mark: var(--ob-orange); }
+.tone-cold { --mark: var(--ob-cyan); }
+.tone-neutral { --mark: var(--ob-cream); }
+
+/* Tape with the normal in the centre. --step: tick distance, --pos: the period, --from/--to: range of the
+   reference years, all as fractions of the width. The ticks are tiled from the centre, so one always sits on it. */
+.dtape {
+  --tick: linear-gradient(90deg, transparent calc(50% - 0.5px), var(--ob-faint) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px));
+  position: relative;
+  height: 20px;
+  border-block: 1px solid var(--ob-line);
+  background: var(--tick) 50% 100% / calc(var(--step) * 100%) 5px repeat-x, var(--tick) 50% 0 / calc(var(--step) * 100%) 5px repeat-x;
+}
+.dtape > *,
+.dtape::before,
+.dtape::after {
+  position: absolute;
+}
+/* Centre line (the normal) and the period's line, both overshooting towards their markers */
+.dtape::before,
+.dtape::after {
+  content: "";
+  translate: -50%;
+}
+.dtape::before {
+  inset: 0 auto -4px 50%;
+  width: 1px;
+  background: var(--ob-bright);
+}
+.dtape::after {
+  inset: -4px auto 0 calc(var(--pos) * 100%);
+  width: 2px;
+  background: var(--mark);
+}
+.dtape-band {
+  inset: 6px calc(100% - var(--to) * 100%) 6px calc(var(--from) * 100%);
+  background: rgb(128 168 176 / 0.22);
+}
+.dtape-fill {
+  top: 8px;
+  left: calc(min(var(--pos), 0.5) * 100%);
+  width: calc(max(var(--pos) - 0.5, 0.5 - var(--pos)) * 100%);
+  height: 2px;
+  background: var(--mark);
+}
+.dtape-year {
+  top: 7px;
+  left: calc(var(--at) * 100%);
+  width: 4px;
+  height: 4px;
+  translate: -50%;
+  background: var(--ob-text);
+}
+
+/* Columns of the weather strip: divided by a rule where they sit side by side */
+@media (min-width: 48rem) {
+  .wx-item + .wx-item {
+    padding-left: 1.5rem;
+    border-left: 1px solid var(--ob-line);
+  }
 }
 
 /* Wireframe house illustration */
@@ -407,7 +474,9 @@ tfoot {
   .panel:nth-child(4) { animation-delay: 120ms; }
   .panel:nth-child(5) { animation-delay: 160ms; }
   .segbar::before { animation: ob-fill 0.6s 0.2s ease-out backwards; }
+  .dtape-fill { animation: ob-grow 0.6s 0.2s ease-out backwards; }
 }
 
 @keyframes ob-in { from { opacity: 0; translate: 0 6px; } }
 @keyframes ob-fill { from { clip-path: inset(0 100% 0 0); } }
+@keyframes ob-grow { from { left: 50%; width: 0; } }
