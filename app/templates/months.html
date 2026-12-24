@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% from "_macros.html" import card, chart_card, chart_scripts, kpi, range_form, row, section_title, site_header, stat_card, sync_footer, table_card, toggle_group, weather_strip %}
+{% from "_macros.html" import card, chart_card, chart_scripts, kpi, page_main, range_form, row, section_title, site_header, stat_card, sync_footer, table_card, toggle_group, weather_strip %}
 {% block body %}
 {{ site_header('views.index') }}
 
-<main class="mx-auto max-w-7xl space-y-8 p-4">
+<main class="{{ page_main }}">
   {% if selection %}
   <section class="space-y-4">
     {% set count = selection.months | length %}
@@ -19,9 +19,10 @@
       <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {% for c in stats %}{{ stat_card(c) }}{% endfor %}
       </div>
-      {% if weather_cmp %}{{ weather_strip(weather_cmp, normals.span) }}{% endif %}
       <p class="text-sm text-slate-500">Basis: {{ stats_basis }}</p>
     </div>
+
+    {% if weather_cmp %}{{ weather_strip(weather_cmp, normals.span) }}{% endif %}
 
     {% call table_card() %}
         <thead class="bg-slate-100 text-slate-600">

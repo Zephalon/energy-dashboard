@@ -475,6 +475,12 @@ tfoot {
   .panel:nth-child(5) { animation-delay: 160ms; }
   .segbar::before { animation: ob-fill 0.6s 0.2s ease-out backwards; }
   .dtape-fill { animation: ob-grow 0.6s 0.2s ease-out backwards; }
+  /* Values switched in place (live.js): markers, bars and class colors follow the counting numbers */
+  .segbar::before { transition: clip-path 0.6s ease-out; }
+  .escale-marker::before,
+  .escale-marker span { transition: left 0.6s ease-out, right 0.6s ease-out; }
+  .eclass-value,
+  .escale-label { transition: color 0.6s, background-color 0.6s; }
 }
 
 @keyframes ob-in { from { opacity: 0; translate: 0 6px; } }

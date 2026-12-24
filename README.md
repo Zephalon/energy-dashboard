@@ -54,6 +54,7 @@ app/
   static/charts.js     Diagramme (Chart.js, CDN)
   static/forecast.js   Diagramme der Prognosen-Seite
   static/range.js      Von/Bis-Auswahl (hält Von ≤ Bis)
+  static/live.js       Umschalter ohne Neuladen (Energieausweis): tauscht die Werte per fetch, Zahlen zählen hoch/runter
 tools/                 Nur lokal, nicht im Bundle
   house_svg.py         Erzeugt die Hauszeichnung im Energieausweis aus einem 3D-Modell
   demo_data.py         Demo-Datenbank mit erfundenen Werten plus passende .env
@@ -203,6 +204,15 @@ Werte außerhalb der gemessenen Temperaturen sind extrapoliert (im Diagramm gest
 | CO₂ | Endenergie × 0,56 kg/kWh |
 
 Die Seite braucht `HOUSE_AREA_M2`, mindestens 10 Heiztage und Temperaturen für mindestens ein vollständiges Kalenderjahr. Einmalig nachladen, lokal und auf dem Server: `python manage.py backfill --from 2021-01 --to 2025-12 --source dwd` (Zeitraum an das aktuelle Jahr anpassen). Die Spanne zwischen den Wetterjahren und der Anteil extrapolierter Heizwärme (Tage kälter als der kälteste Messtag) stehen unter „Erläuterungen zum Verfahren".
+
+Mit PV-Daten (SAX) lässt sich der eigene PV-Strom abziehen, Standard ist „Ohne PV". Der PV-Ertrag kommt aus dem PV-Modell der Prognosen. Endenergie, Primärenergie, CO₂ und Stromkosten rechnen dann mit dem verbleibenden Strom.
+
+| Umschalter | Verfahren |
+| --- | --- |
+| PV (nach § 23), `?pv=geg` | Monatsbilanz in Anlehnung an GEG § 23: je Kalendermonat und Wetterjahr höchstens der WP-Strom für Heizung und Warmwasser, Überschüsse verfallen. Haushaltsstrom und Akku bleiben außen vor |
+| PV (praxisnah), `?pv=real` | Tagesbilanz: je Tag höchstens der gesamte Hausverbrauch (WP-Strom + Ø übriger Verbrauch der Messtage) × gemessener Nutzungsgrad (selbst gedeckter Verbrauch / min(PV, Verbrauch), deckt Akkugrenzen und Verluste ab). Die Wärmepumpe erhält den PV-Strom anteilig nach ihrem Anteil am Tagesverbrauch |
+
+Das GEG rechnet nur auf die Primärenergie des Bedarfsausweises an; der Abzug von der Endenergie (und damit die Klasse) ist eine Vereinfachung.
 
 Stammdaten (Gebäudetyp, Adresse, Baujahre, Wohnungen) kommen nur aus der `.env`: `BUILDING_TYPE`, `BUILDING_ADDRESS`, `BUILDING_YEAR`, `BUILDING_UNITS`, `HEATING_YEAR`. Leere Werte erscheinen als „–".
 

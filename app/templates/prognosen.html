@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% from "_macros.html" import card, chart_card, chart_scripts, range_form, section_title, site_header, stat_card, sync_footer, table_card %}
+{% from "_macros.html" import card, chart_card, chart_scripts, page_main, range_form, section_title, site_header, stat_card, sync_footer, table_card %}
 {% block title %}Prognosen · Energie{% endblock %}
 {% block body %}
 {{ site_header('views.forecast_page') }}
 
-<main class="mx-auto max-w-7xl space-y-8 p-4">
+<main class="{{ page_main }}">
   {% if months %}
   <section class="space-y-4">
     {{ section_title('Heizenergie nach Außentemperatur', span) }}
