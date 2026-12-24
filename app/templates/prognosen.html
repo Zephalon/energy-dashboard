@@ -16,7 +16,8 @@
       {% for c in stats %}{{ stat_card(c) }}{% endfor %}
     </div>
 
-    {{ chart_card('Täglicher Heizbedarf', 'kWh/Tag', 'data-forecast', height='h-96') }}
+    {{ chart_card('Täglicher Heizbedarf', 'kWh/Tag', 'data-forecast', 'forecast-data', height='h-96') }}
+    {{ chart_card('Arbeitszahl Heizen', none, 'data-forecast', 'cop-data', height='h-80') }}
 
     {% call table_card() %}
         <thead class="bg-slate-100 text-slate-600">
@@ -41,6 +42,7 @@
         </tbody>
     {% endcall %}
     <script type="application/json" id="forecast-data">{{ chart | tojson }}</script>
+    <script type="application/json" id="cop-data">{{ cop_chart | tojson }}</script>
     {% else %}
     {% call card() %}
       <p class="text-sm text-slate-500">
@@ -50,16 +52,32 @@
     {% endcall %}
     {% endif %}
   </section>
-  {{ chart_scripts('forecast.js', 'range.js') }}
+
+  {% if year %}
+  <section class="space-y-4">
+    {{ section_title('Typisches Jahr nach Monaten', 'Modell ' ~ span ~ ' · Wetterjahre ' ~ year.span) }}
+    <div class="grid gap-4 md:grid-cols-2">
+      {% for c in year_stats %}{{ stat_card(c) }}{% endfor %}
+    </div>
+    {{ chart_card('Heizung und Warmwasser' ~ (', PV-Erzeugung' if year.pv_model else ''), 'kWh/Monat', 'data-chart', 0, height='h-96') }}
+    <script type="application/json" id="chart-data">{{ year_chart | tojson }}</script>
+  </section>
+  {% endif %}
+  {{ chart_scripts('forecast.js', 'charts.js', 'range.js') }}
   {% else %}
   {% call card() %}<p class="text-sm text-slate-500">Noch keine Daten. Abruf über <code>/sync</code> oder <code>manage.py backfill</code>.</p>{% endcall %}
   {% endif %}
 
   <footer class="space-y-1 text-sm text-slate-500">
     {{ sync_footer(sync_info) }}
-    <p>Nur Heizen, ohne Warmwasser und Kühlung. Außentemperatur: Tagesmittel aus DWD-Daten (via Bright Sky) am konfigurierten Standort.</p>
+    <p>Heizbedarf nach Außentemperatur: nur Heizen, ohne Warmwasser und Kühlung. Außentemperatur: Tagesmittel aus DWD-Daten (via Bright Sky) am konfigurierten Standort.</p>
     <p>Wärme = Steigung × (Heizgrenze − Tagesmittel), angepasst an alle Tage im Zeitraum. Strom = Wärme / Arbeitszahl, die Arbeitszahl linear über die Außentemperatur.</p>
+    <p>Arbeitszahl Heizen: Wärme / Strom je Heiztag (mindestens {{ min_heat_kwh }} kWh Heizwärme), ohne Warmwasser. Kennlinie: Der Strombedarf je kWh Wärme (Kehrwert der Arbeitszahl) steigt linear mit sinkender Außentemperatur, gewichtet nach Wärmemenge; die Arbeitszahl flacht dadurch bei Kälte ab, statt linear weiter zu fallen. Begrenzt auf 1 bis zur besten gemessenen Arbeitszahl. Ein Heizstab oder Bivalenzpunkt unterhalb der gemessenen Temperaturen ist nicht abgebildet.</p>
     <p>Gestrichelt bzw. grau: außerhalb der gemessenen Temperaturen, extrapoliert.</p>
+    {% if year %}
+    <p>Typisches Jahr: Modelle aus den Messtagen im gewählten Zeitraum ({{ span }}), angewendet auf die DWD-Wetterjahre {{ year.span }}. Heizung: Heizkennlinie × DWD-Tagesmittel, Mittel der Jahre. Warmwasser: Tagesmittel der Messtage, gleichmäßig auf die Monate verteilt. Ohne Kühlung.</p>
+    {% if year.pv_model %}<p>PV-Erzeugung: Ertragsfaktor × DWD-Globalstrahlung {{ year.span }}, Mittel der Jahre. Der Faktor (kWh PV je kWh/m², inkl. PV-Korrekturfaktor) wird je Messmonat mit mindestens {{ pv_min_days }} Tagen bestimmt und hängt vom Sonnenstand ab, weil geneigte Module bei tiefer Sonne mehr Licht fangen als die waagerechte Messfläche. Zwischen den Messmonaten interpoliert, außerhalb davon gilt der Faktor des nächstgelegenen Messmonats.</p>{% endif %}
+    {% endif %}
   </footer>
 </main>
 {% endblock %}

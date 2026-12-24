@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import calendar
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from statistics import fmean
 from datetime import date, datetime, timedelta, tzinfo
 
 MONTH_KEY = re.compile(r"\d{4}-(0[1-9]|1[0-2])")  # YYYY-MM
@@ -17,7 +18,7 @@ DISPLAY_FROM = "2026-05"  # YYYY-MM, earlier months are hidden
 class Column:
     key: str
     label: str
-    kind: str = "kwh"  # kwh | pct | ratio
+    kind: str = "kwh"  # kwh | pct | ratio | temp | irr
     kpi_label: str = ""
 
     @property
@@ -26,7 +27,7 @@ class Column:
 
     @property
     def unit(self) -> str:
-        return {"kwh": "kWh", "pct": "%", "ratio": ""}[self.kind]
+        return {"kwh": "kWh", "pct": "%", "ratio": "", "temp": "°C", "irr": "kWh/m²"}[self.kind]
 
 
 @dataclass(frozen=True)
@@ -63,7 +64,10 @@ CHART_COLUMNS = (  # chart-only series, not shown in the table
     Column("heat_heating", "Heizen"),
     Column("heat_dhw", "Warmwasser"),
     Column("heat_cooling", "Kühlung"),
+    Column("temp_mean", "Außentemperatur", "temp"),  # daily mean; months: mean of the days
+    Column("irradiation", "Globalstrahlung", "irr"),  # daily and monthly sum
 )
+MEAN_KEYS = ("temp_mean",)  # not summed per month (see db.NON_ENERGY), averaged over the days instead
 COLUMNS = {c.key: c for c in (*(c for g in GROUPS for c in g.columns), *CHART_COLUMNS)}
 HP_MODES = (("Heizen", "el_heating"), ("Warmwasser", "el_dhw"), ("Kühlung", "el_cooling"))
 KPI_KEYS = ("pv", "house", "hp_el", "cop", "autarky")
@@ -118,14 +122,30 @@ class Chart:
     title: str
     keys: tuple[str, ...]  # all keys must share one kind
     stacked: bool = False  # stacked bars instead of lines
+    bars: bool = False  # grouped bars instead of lines
+    # Context series (e.g. weather) in a slim chart below, sharing the x axis; one kind, like keys
+    context: tuple[str, ...] = ()
+    needs_context: bool = False  # chart is pointless without its context, dropped when that is unavailable
+
+    @property
+    def bar(self) -> bool:
+        return self.stacked or self.bars
 
 
 CHARTS = (
     Chart("Energie", ("pv", "grid_import", "house", "hp_el")),
+    Chart("PV-Erzeugung", ("pv",), context=("irradiation",), needs_context=True),
     Chart("WP erzeugte Energie nach Nutzung", ("heat_heating", "heat_dhw", "heat_cooling"), stacked=True),
+    Chart("WP-Arbeitszahl", ("cop",), context=("temp_mean",)),
     Chart("Quoten", ("hp_share", "autarky", "self_use")),
-    Chart("WP-Arbeitszahl", ("cop",)),
 )
+
+
+def charts(weather: bool) -> tuple[Chart, ...]:
+    """Overview charts; without weather data the context series are dropped."""
+    if weather:
+        return CHARTS
+    return tuple(replace(c, context=()) for c in CHARTS if not c.needs_context)
 
 
 @dataclass
@@ -319,31 +339,54 @@ def build_days(
     return days
 
 
-def _chart_view(labels: list[str], rows: list[dict[str, float | None]]) -> dict:
+def _plot(keys: tuple[str, ...], rows: list[dict[str, float | None]]) -> dict:
+    """Kind, unit and series of one chart; all keys share the kind of the first."""
+    return {
+        "kind": COLUMNS[keys[0]].kind,
+        "unit": COLUMNS[keys[0]].unit,
+        "series": [{"key": k, "label": COLUMNS[k].title, "values": [r.get(k) for r in rows]} for k in keys],
+    }
+
+
+def chart_view(labels: list[str], rows: list[dict[str, float | None]], charts: tuple[Chart, ...] = CHARTS) -> dict:
     return {
         "labels": labels,
         "charts": [
             {
                 "title": c.title,
-                "kind": COLUMNS[c.keys[0]].kind,
-                "unit": COLUMNS[c.keys[0]].unit,
                 "stacked": c.stacked,
-                "series": [
-                    {"key": k, "label": COLUMNS[k].title, "values": [r.get(k) for r in rows]}
-                    for k in c.keys
-                ],
+                "bar": c.bar,
+                **_plot(c.keys, rows),
+                "context": {"title": COLUMNS[c.context[0]].title, **_plot(c.context, rows)} if c.context else None,
             }
-            for c in CHARTS
+            for c in charts
         ],
     }
 
 
-def chart_data(selection: Selection, days: list[tuple[str, dict[str, float | None]]]) -> dict:
+def _month_means(days: list[tuple[str, dict[str, float | None]]]) -> dict[str, dict[str, float]]:
+    """{YYYY-MM: {key: mean over the days with a value}} for MEAN_KEYS"""
+    values: dict[tuple[str, str], list[float]] = {}
+    for day, v in days:
+        for key in MEAN_KEYS:
+            if v.get(key) is not None:
+                values.setdefault((day[:7], key), []).append(v[key])
+    means: dict[str, dict[str, float]] = {}
+    for (month, key), vs in values.items():
+        means.setdefault(month, {})[key] = fmean(vs)
+    return means
+
+
+def chart_data(
+    selection: Selection, days: list[tuple[str, dict[str, float | None]]], charts: tuple[Chart, ...] = CHARTS
+) -> dict:
     """Monthly and (if any) daily chart views; short ranges preselect the daily view."""
     months = selection.months[::-1]
-    views = {"month": _chart_view([m.label for m in months], [m.values for m in months])}
+    means = _month_means(days)
+    rows = [{**m.values, **means.get(m.key, {})} for m in months]
+    views = {"month": chart_view([m.label for m in months], rows, charts)}
     if days:
-        views["day"] = _chart_view([day_label(k) for k, _ in days], [v for _, v in days])
+        views["day"] = chart_view([day_label(k) for k, _ in days], [v for _, v in days], charts)
     daily = "day" in views and len(selection.months) <= DAILY_MAX_MONTHS
     return {"views": views, "default": "day" if daily else "month"}
 
@@ -433,7 +476,7 @@ def fmt(value: float | None, kind: str = "kwh") -> str:
         return "–"
     if kind == "pct":
         return f"{value * 100:.0f}"
-    if kind in ("ratio", "dec"):
+    if kind in ("ratio", "dec", "temp", "irr"):
         return _de(value, 1)
     if kind == "money":
         return _de(value, 2)

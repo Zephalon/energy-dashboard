@@ -22,14 +22,18 @@ class Point:
     heat: float
     el: float
 
+    @property
+    def cop(self) -> float | None:
+        return self.heat / self.el if self.el else None
+
 
 @dataclass(frozen=True)
 class Model:
     balance: float  # heating limit: no heating at or above this mean temperature
     slope: float  # kWh heat per K below the balance point and day
     r2: float
-    cop_slope: float
-    cop_intercept: float
+    effort_slope: float  # kWh electricity per kWh heat and K outdoor temperature (negative: colder = more effort)
+    effort_intercept: float  # kWh electricity per kWh heat at 0 °C
     cop_max: float
     temp_min: float  # observed range
     temp_max: float
@@ -40,7 +44,9 @@ class Model:
         return self.slope * max(0.0, self.balance - temp)
 
     def cop(self, temp: float) -> float:
-        return min(max(self.cop_intercept + self.cop_slope * temp, 1.0), self.cop_max)
+        """Inverse of the linear effort (1 / COP), limited to 1 … best measured COP."""
+        effort = self.effort_intercept + self.effort_slope * temp
+        return 1 / min(max(effort, 1 / self.cop_max), 1.0)
 
     def el(self, temp: float) -> float:
         return self.heat(temp) / self.cop(temp)
@@ -59,6 +65,11 @@ def points(daily: dict[str, dict[str, float]], today: str) -> list[Point]:
         raw = with_heat_fallback(raw)
         result.append(Point(day, temp, raw.get("heat_heating", 0.0), raw.get("el_heating", 0.0)))
     return result
+
+
+def heating_days(pts: list[Point]) -> list[Point]:
+    """Days with enough heating to give a meaningful COP"""
+    return [p for p in pts if p.heat >= MIN_HEAT_KWH and p.el > 0]
 
 
 def _linreg(xs: list[float], ys: list[float], ws: list[float] | None = None) -> tuple[float, float]:
@@ -88,7 +99,7 @@ def _fit_signature(pts: list[Point]) -> tuple[float, float, float]:
 
 
 def fit(pts: list[Point]) -> Model | None:
-    heating = [p for p in pts if p.heat >= MIN_HEAT_KWH and p.el > 0]
+    heating = heating_days(pts)
     if len(heating) < MIN_HEATING_DAYS:
         return None
 
@@ -96,21 +107,22 @@ def fit(pts: list[Point]) -> Model | None:
     mean_heat = sum(p.heat for p in pts) / len(pts)
     sst = sum((p.heat - mean_heat) ** 2 for p in pts)
 
-    # COP falls with outdoor temperature; weight by heat so small, noisy days count less
-    cops = [p.heat / p.el for p in heating]
+    # The effort (electricity per heat = 1 / COP) grows about linearly with the temperature lift, as for a Carnot
+    # process. Unlike a line through the COP itself this extrapolates plausibly to colder days: the COP flattens
+    # out instead of dropping to zero. Weighted by heat so small, noisy days count less.
     weights = [p.heat for p in heating]
-    cop_slope, cop_intercept = _linreg([p.temp for p in heating], cops, weights)
-    if cop_slope < 0:  # implausible, fall back to a constant mean COP
-        cop_slope, cop_intercept = 0.0, sum(c * w for c, w in zip(cops, weights)) / sum(weights)
+    effort_slope, effort_intercept = _linreg([p.temp for p in heating], [p.el / p.heat for p in heating], weights)
+    if effort_slope > 0:  # implausible, fall back to a constant mean effort
+        effort_slope, effort_intercept = 0.0, sum(p.el for p in heating) / sum(weights)
 
     temps = [p.temp for p in pts]
     return Model(
         balance=balance,
         slope=slope,
         r2=1 - sse / sst if sst else 0.0,
-        cop_slope=cop_slope,
-        cop_intercept=cop_intercept,
-        cop_max=max(cops),
+        effort_slope=effort_slope,
+        effort_intercept=effort_intercept,
+        cop_max=max(p.cop for p in heating),
         temp_min=min(temps),
         temp_max=max(temps),
         days=len(pts),
@@ -149,7 +161,7 @@ def stats(model: Model) -> list[StatCard]:
         StatCard("Arbeitszahl Heizen", tuple(
             Stat(f"bei {t:+d} °C".replace("-", "−"), model.cop(t), "ratio", "")
             for t in COP_REFERENCE_TEMPS
-        ), "Lineare Regression über die Heiztage, gewichtet nach Wärmemenge"),
+        ), "Strom je kWh Wärme steigt linear mit sinkender Temperatur; Regression über die Heiztage, gewichtet nach Wärmemenge"),
         StatCard("Datenbasis", (
             Stat("Tage mit Temperatur", model.days, "kwh", ""),
             Stat("davon Heiztage", model.heating_days, "kwh", ""),
@@ -159,15 +171,32 @@ def stats(model: Model) -> list[StatCard]:
     ]
 
 
-def chart_data(pts: list[Point], rows: list[dict]) -> dict:
+def _chart(unit: str, y_title: str, pts: list[Point], rows: list[dict], series: list[tuple[str, str, str]], zero: bool = True) -> dict:
+    """Measured days as points plus the model curve per series; series: (color key, label, Point attribute = row key)."""
     x_max, x_min = TEMPS[0], TEMPS[-1]  # warmer days need no heating and would only stretch the axis
+    return {
+        "unit": unit,
+        "yTitle": y_title,
+        "zero": zero,  # y axis starts at 0
+        "xMin": x_min,
+        "xMax": x_max,
+        "series": [
+            {
+                "key": key,
+                "label": label,
+                "points": [
+                    {"x": p.temp, "y": getattr(p, attr), "day": day_label(p.day)} for p in pts if x_min <= p.temp <= x_max
+                ],
+                "curve": [{"x": r["temp"], "y": r[attr], "ext": r["extrapolated"]} for r in rows],
+            }
+            for key, label, attr in series
+        ],
+    }
 
-    def series(key: str, label: str, attr: str) -> dict:
-        return {
-            "key": key,
-            "label": label,
-            "points": [{"x": p.temp, "y": getattr(p, attr), "day": day_label(p.day)} for p in pts if x_min <= p.temp <= x_max],
-            "curve": [{"x": r["temp"], "y": r[attr], "ext": r["extrapolated"]} for r in rows],
-        }
 
-    return {"unit": "kWh", "xMin": x_min, "xMax": x_max, "series": [series("heat_heating", "Wärme", "heat"), series("el_heating", "Strom", "el")]}
+def chart_data(pts: list[Point], rows: list[dict]) -> dict:
+    return _chart("kWh", "kWh pro Tag", pts, rows, [("heat_heating", "Wärme", "heat"), ("el_heating", "Strom", "el")])
+
+
+def cop_chart_data(pts: list[Point], rows: list[dict]) -> dict:
+    return _chart("", "Arbeitszahl", heating_days(pts), rows, [("cop", "Arbeitszahl", "cop")], zero=False)

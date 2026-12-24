@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from flask import Blueprint, abort, jsonify, render_template, request
 
-from . import forecast, metrics, sync
+from . import certificate, forecast, metrics, solar, sync
 from .db import current_store
 from .settings import current_settings
 
@@ -33,6 +33,7 @@ def index():
         "pv_factor": settings.pv_correction_factor,
         "groups": metrics.GROUPS,
         "sync_info": _sync_info(settings, store),
+        "weather": "dwd" in settings.sources,
     }
     months = metrics.build_months(*store.monthly(), sync.LABELS, settings.pv_correction_factor)
     if not months:
@@ -59,7 +60,7 @@ def index():
         is_default=(start, end) == default,
         default_months=metrics.DEFAULT_MONTHS,
         kpis=metrics.kpis(selection.total),
-        chart=metrics.chart_data(selection, days),
+        chart=metrics.chart_data(selection, days, metrics.charts(context["weather"])),
         stats=stats,
         stats_basis=stats_basis,
         **context,
@@ -70,8 +71,9 @@ def index():
 def forecast_page():
     settings, store = current_settings(), current_store()
     context = {"sync_info": _sync_info(settings, store), "has_location": "dwd" in settings.sources}
-    # All months are selectable here, earlier periods may contain the coldest days
-    months = metrics.build_months(*store.monthly(), sync.LABELS, display_from="")
+    # All months with recorded house data are selectable here, earlier periods may contain the coldest days.
+    # Weather-only months (DWD backfill) are skipped, they hold nothing to fit the models to.
+    months = [m for m in metrics.build_months(*store.monthly(), sync.LABELS, display_from="") if m.days.keys() & sync.MEASURED]
     if not months:
         return render_template("prognosen.html", model=None, **context)
 
@@ -79,7 +81,9 @@ def forecast_page():
     today = sync.local_today(settings).isoformat()
     default = metrics.default_range(keys, current=today[:7])
     start, end = metrics.resolve_range(keys, request.args.get("from"), request.args.get("to"), default)
-    points = forecast.points(store.daily(*(d.isoformat() for d in metrics.month_days(start, end))), today)
+    complete = sync.complete_before(settings, store)
+    measured = store.daily(*(d.isoformat() for d in metrics.month_days(start, end)))
+    points = forecast.points(measured, complete)
     model = forecast.fit(points)
     context.update(
         months=months,
@@ -89,7 +93,9 @@ def forecast_page():
         points=points,
         model=model,
         min_days=forecast.MIN_HEATING_DAYS,
+        min_heat_kwh=metrics.fmt(forecast.MIN_HEAT_KWH),
         span=metrics.span_label(start, end),
+        pv_min_days=solar.MIN_MONTH_DAYS,
     )
     if model:
         rows = forecast.curve(model)
@@ -97,8 +103,50 @@ def forecast_page():
             stats=forecast.stats(model),
             table=forecast.table(rows, settings.electricity_price),
             chart=forecast.chart_data(points, rows),
+            cop_chart=forecast.cop_chart_data(points, rows),
         )
+    # Typical year: models fitted to the selected range, applied to all DWD weather years
+    pv_factor = settings.pv_correction_factor if "sax" in settings.sources else None
+    year = certificate.typical_year(store.daily("0000", "9999"), complete, pv_factor, measured)
+    if year:
+        context.update(year=year, year_stats=certificate.year_stats(year), year_chart=certificate.year_chart(year))
     return render_template("prognosen.html", **context)
+
+
+@bp.get("/energieausweis")
+def certificate_page():
+    settings, store = current_settings(), current_store()
+    today = sync.local_today(settings)
+    cert = certificate.build(store.daily("0000", "9999"), sync.complete_before(settings, store), settings.house_area_m2)
+    context = {
+        "sync_info": _sync_info(settings, store),
+        "cert": cert,
+        "today": metrics.day_label(today.isoformat()),
+        "min_days": forecast.MIN_HEATING_DAYS,
+        "weather_years": certificate.WEATHER_YEARS,
+    }
+    if cert:
+        has_pv = "sax" in settings.sources
+        renewables = ["Umweltwärme (Wärmepumpe)"] + ["Photovoltaik"] * has_pv
+        context.update(
+            # Master data comes from the environment only, missing values show as "–"
+            building=[
+                ("Gebäudetyp", settings.building_type),
+                ("Adresse", settings.building_address),
+                ("Baujahr Gebäude", settings.building_year),
+                ("Baujahr Wärmeerzeuger", settings.heating_year),
+                ("Anzahl Wohnungen", settings.building_units),
+                ("Bezugsfläche", f"{metrics.fmt(cert.area)} m²"),
+                ("Wesentlicher Energieträger", "Strom (Wärmepumpe)"),
+                ("Erneuerbare Energien", ", ".join(renewables)),
+            ],
+            has_pv=has_pv,
+            stats=certificate.stats(cert, settings.electricity_price),
+            method=certificate.method_stats(cert),
+            primary_factor=certificate.PRIMARY_FACTOR,
+            co2_factor=certificate.CO2_FACTOR,
+        )
+    return render_template("energieausweis.html", **context)
 
 
 @bp.get("/sync")

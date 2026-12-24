@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% from "_macros.html" import card, energy_scale, facts, house, section_title, site_header, stat_card, sync_footer, table_card %}
+{% block title %}Energieausweis · Energie{% endblock %}
+
+{% set unit = 'kWh/(m²·a)' %}
+{% set num = 'p-2 text-right tabular-nums whitespace-nowrap' %}
+
+{# u: certificate.Usage; one line of the consumption table #}
+{% macro usage_row(u, extra='') %}
+<tr class="border-t border-slate-200 {{ extra }}">
+  <th scope="row" class="p-2 text-left font-medium whitespace-nowrap">{{ u.label }}</th>
+  <td class="{{ num }}">{{ u.el | fmt }}</td>
+  <td class="{{ num }}">{{ u.heat | fmt }}</td>
+  <td class="{{ num }}">{{ u.cop | fmt('ratio') }}</td>
+  <td class="p-2 text-left text-slate-500">{{ u.basis }}</td>
+</tr>
+{% endmacro %}
+
+{% block body %}
+{{ site_header('views.certificate_page') }}
+
+<main class="mx-auto max-w-7xl space-y-8 p-4">
+  {% if cert %}
+  {% set rated = cert.bands | selectattr('current') | first %}
+  <section class="space-y-4">
+    {{ section_title('Energieausweis für Wohngebäude', 'fiktiv · modelliert') }}
+    <p class="text-sm text-slate-500">
+      Kein amtlicher Ausweis nach GEG. Aufbau wie ein Verbrauchsausweis, die Werte sind aus den Messdaten dieses Dashboards
+      für ein typisches Jahr hochgerechnet. Stand {{ today }}.
+    </p>
+
+    <div class="grid gap-4 md:grid-cols-5">
+      <div class="md:col-span-3">{{ facts('Gebäude', building) }}</div>
+      {% call card('md:col-span-2 flex items-center justify-center') %}{{ house(cert.area, has_pv) }}{% endcall %}
+    </div>
+  </section>
+
+  <section class="space-y-4">
+    {{ section_title('Energieverbrauch', 'Typisches Jahr ' ~ cert.span) }}
+
+    {% call card() %}
+    <div class="grid items-center gap-x-8 gap-y-4 md:grid-cols-[auto_1fr]">
+      <div class="eclass" style="--t: {{ rated.tone | round(3) }}">
+        <p class="panel-title text-sm text-slate-500">Effizienzklasse</p>
+        <p class="eclass-value">{{ cert.rating }}</p>
+      </div>
+      {{ energy_scale(cert.bands, cert.markers, unit) }}
+    </div>
+    <p class="mt-4 flex flex-wrap items-baseline justify-between gap-x-4 border-t border-slate-200 pt-3">
+      <span class="panel-title text-sm text-slate-500">Endenergieverbrauch dieses Gebäudes</span>
+      <span class="text-xl font-semibold tabular-nums">{{ cert.final | fmt('dec') }} <span class="text-sm font-normal text-slate-500">{{ unit }}</span></span>
+    </p>
+    {% endcall %}
+
+    <div class="grid gap-4 md:grid-cols-3">
+      {% for c in stats %}{{ stat_card(c) }}{% endfor %}
+    </div>
+  </section>
+
+  <section class="space-y-4">
+    {{ section_title('Verbrauchserfassung', 'Heizung und Warmwasser') }}
+    {% call table_card() %}
+      <thead class="bg-slate-100 text-slate-600">
+        <tr>
+          <th class="p-2 text-left font-medium">Nutzung</th>
+          <th class="p-2 text-right font-medium">Strom <span class="font-normal text-slate-400">kWh/a</span></th>
+          <th class="p-2 text-right font-medium">Wärme <span class="font-normal text-slate-400">kWh/a</span></th>
+          <th class="p-2 text-right font-medium">Arbeitszahl</th>
+          <th class="p-2 text-left font-medium">Datenbasis</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for u in cert.rows %}{{ usage_row(u) }}{% endfor %}
+        {% if cert.cooling %}{{ usage_row(cert.cooling, 'text-slate-400') }}{% endif %}
+      </tbody>
+      <tfoot>{{ usage_row(cert.total) }}</tfoot>
+    {% endcall %}
+  </section>
+
+  <section class="space-y-4">
+    {{ section_title('Erläuterungen zum Verfahren') }}
+    <div class="grid gap-4 md:grid-cols-3">
+      {% for c in method %}{{ stat_card(c) }}{% endfor %}
+    </div>
+  </section>
+  {% else %}
+  {% call card() %}
+    <p class="text-sm text-slate-500">
+      Zu wenig Daten für einen Energieausweis. Nötig sind <code>HOUSE_AREA_M2</code> in <code>.env</code>, mindestens {{ min_days }} Heiztage mit
+      Wärmepumpen- und Temperaturdaten sowie ein vollständiges Kalenderjahr mit Außentemperaturen
+      (<code>manage.py backfill --from YYYY-MM --source dwd</code>, am besten {{ weather_years }} Jahre).
+    </p>
+  {% endcall %}
+  {% endif %}
+
+  <footer class="space-y-1 text-sm text-slate-500">
+    {{ sync_footer(sync_info) }}
+    {% if cert %}
+    <p>Endenergie = WP-Strom für Heizung und Warmwasser / Bezugsfläche. Primärenergie = Endenergie × {{ primary_factor | fmt('dec') }}, CO₂ = Endenergie × {{ co2_factor | fmt('money') }} kg/kWh (Faktoren für Netzstrom nach GEG, ohne Abzug für eigenen PV-Strom).</p>
+    <p>Heizung: Heizkennlinie der Prognosen-Seite über alle Messtage, angewendet auf die DWD-Tagesmittel der Jahre {{ cert.span }}, Mittelwert der Jahre. Warmwasser: Tagesmittel der Messtage × 365. Kühlung fließt nicht in die Einstufung ein.</p>
+    <p>Klassen nach GEG Anlage 10. Bezugsfläche ist die Wohnfläche aus <code>HOUSE_AREA_M2</code>, ein amtlicher Ausweis rechnet mit der meist größeren Gebäudenutzfläche A<sub>N</sub>.</p>
+    {% endif %}
+  </footer>
+</main>
+{% endblock %}
