@@ -34,6 +34,9 @@ app/
   sources/vaillant.py  myVAILLANT über myPyllant
   sources/dwd.py       Tagesmitteltemperatur (DWD) über Bright Sky
   templates/           Jinja + Tailwind (CDN)
+  static/theme.css     Design-Tokens und Look (überschreibt die Tailwind-Palette)
+  static/fonts/        Rajdhani (SIL OFL 1.1), lokal eingebunden
+  static/chart-theme.js  Gemeinsames Chart-Styling aus den CSS-Tokens
   static/charts.js     Diagramme (Chart.js, CDN)
 ```
 

@@ -4,7 +4,7 @@
   const canvas = document.querySelector("canvas[data-forecast]");
   if (!source || !canvas || !window.Chart || !window.chartTheme) return;
 
-  const { token, alpha, format, glow, tooltip, mount } = window.chartTheme;
+  const { token, alpha, format, tooltip, mount } = window.chartTheme;
   const { unit, xMin, xMax, series } = JSON.parse(source.textContent);
   const DASH = [6, 4];
   const POINT_OPACITY = 0.45;
@@ -21,7 +21,6 @@
           data: s.curve,
           borderColor: color,
           backgroundColor: color,
-          borderWidth: 3,
           pointRadius: 0,
           pointHitRadius: 6,
           segment: { borderDash: (ctx) => (extrapolated(ctx) ? DASH : undefined) },
@@ -42,7 +41,6 @@
     return [
       new Chart(canvas, {
         data: { datasets },
-        plugins: [glow],
         options: {
           responsive: true,
           maintainAspectRatio: false,

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import card, chart_card, chart_scripts, range_form, section_title, site_header, stat_card, sync_footer %}
+{% from "_macros.html" import card, chart_card, chart_scripts, range_form, section_title, site_header, stat_card, sync_footer, table_card %}
 {% block title %}Prognosen · Energie{% endblock %}
 {% block body %}
 {{ site_header('views.forecast_page') }}
@@ -18,10 +18,7 @@
 
     {{ chart_card('Täglicher Heizbedarf', 'kWh/Tag', 'data-forecast', height='h-96') }}
 
-    {# Scroll inside an inner wrapper so the panel's corner decoration stays fixed #}
-    <div class="panel overflow-hidden rounded-lg border border-slate-200 bg-white">
-      <div class="overflow-x-auto">
-      <table class="min-w-full text-sm">
+    {% call table_card() %}
         <thead class="bg-slate-100 text-slate-600">
           <tr>
             <th class="p-2 text-left font-medium">Tagesmittel <span class="font-normal text-slate-400">°C</span></th>
@@ -42,9 +39,7 @@
           </tr>
           {% endfor %}
         </tbody>
-      </table>
-      </div>
-    </div>
+    {% endcall %}
     <script type="application/json" id="forecast-data">{{ chart | tojson }}</script>
     {% else %}
     {% call card() %}

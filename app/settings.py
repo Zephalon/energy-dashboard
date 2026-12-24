@@ -40,6 +40,7 @@ class Settings:
     cookie_secure: bool
     house_area_m2: float | None
     electricity_price: float | None
+    app_title: str
 
     sax_email: str | None
     sax_password: str | None
@@ -99,6 +100,7 @@ def load_settings() -> Settings:
         cookie_secure=_bool("COOKIE_SECURE", True),
         house_area_m2=_positive("HOUSE_AREA_M2"),
         electricity_price=_positive("ELECTRICITY_PRICE"),
+        app_title=_env("APP_TITLE", "Energie-Dashboard"),
         sax_email=_env("SAX_EMAIL"),
         sax_password=_env("SAX_PASSWORD"),
         sax_serial=_env("SAX_SERIAL"),
