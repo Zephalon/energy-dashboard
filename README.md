@@ -41,7 +41,8 @@ app/
   auth.py              Login, Logout, CSRF, Login-Sperre
   db.py                SQLite: daily(day, source, metric, kwh), sync_state, login_failures
   sync.py              Sync mit Max-Alter pro Quelle + Datei-Lock
-  bridge.py            MQTT-Brücke: Live-Werte der Wärmepumpe (nur lesend)
+  bridge.py            MQTT-Brücke: Live-Werte der Wärmepumpe, nimmt auf Wunsch Befehle an
+  control.py           Befehle der Brücke mit festen Grenzen
   metrics.py           Monatsaggregation, abgeleitete Kennzahlen, Spalten- und Chartdefinition
   views.py             Übersicht (/), Prognosen (/prognosen), Energieausweis (/energieausweis) und Sync-Endpoint (/sync)
   forecast.py          Heizkennlinie: Heizwärme und WP-Strom über der Außentemperatur
@@ -158,12 +159,12 @@ Nach Code-Änderungen startet Passenger die App neu, wenn `tmp/restart.txt` im A
 
 ## MQTT-Brücke (Live-Werte, z. B. für Node-RED)
 
-`manage.py bridge` fragt die Wärmepumpe alle 30 Minuten ab und sendet die Live-Werte an einen MQTT-Broker. Sie läuft getrennt von der Web-App, braucht weder deren Datenbank noch Login und liest nur: Sie abonniert keine Topics, schalten lässt sich darüber nichts.
+`manage.py bridge` fragt die Wärmepumpe alle 30 Minuten ab und sendet die Live-Werte an einen MQTT-Broker. Sie läuft getrennt von der Web-App, braucht weder deren Datenbank noch Login und liest standardmäßig nur. Befehle nimmt sie erst mit `VAILLANT_CONTROL=true` an, siehe [Steuern](#steuern).
 
-| Topic (retained) | Inhalt |
+| Topic | Inhalt |
 | --- | --- |
-| `vaillant/state` | Werte der letzten erfolgreichen Abfrage: `updated` (UTC), `connected`, `mode` (`STANDBY`, `HEATING`, `DHW`, `COOLING`), `power` in W, `outdoor_temperature`, `water_pressure`, dazu je Eintrag `circuits` (Vorlauf), `hot_water` und `zones` (Räume). `null` = liefert der Regler nicht |
-| `vaillant/bridge` | `online` (setzt der Broker auf `false`, wenn die Brücke ausfällt) und `error` der letzten Abfrage |
+| `vaillant/state` | Werte der letzten erfolgreichen Abfrage: `updated` (UTC), `connected`, `mode` (`STANDBY`, `HEATING`, `DHW`, `COOLING`), `power` in W, `outdoor_temperature`, `water_pressure`, dazu je Eintrag `circuits` (Vorlauf), `hot_water` und `zones` (Räume, mit `override_until`, solange eine Temperatur auf Zeit gilt). `null` = liefert der Regler nicht. Retained |
+| `vaillant/bridge` | `online` (setzt der Broker auf `false`, wenn die Brücke ausfällt) und `error` der letzten Abfrage, `control` mit den Grenzen für Befehle oder `null`, wenn die Steuerung aus ist. Retained |
 
 Mit Docker, neben einem vorhandenen Broker-Container. In der `.env` genügen `VAILLANT_USER`, `VAILLANT_PASSWORD` und `MQTT_HOST` (Name des Broker-Containers):
 
@@ -176,6 +177,27 @@ docker compose up -d
 Das Docker-Netz des Brokers heißt in `compose.yaml` standardmäßig `iotstack_default`, ein anderes setzt `MQTT_NETWORK` in der `.env`. Die `.env` muss dem Benutzer mit der ID 1000 gehören. Ohne Docker: `pip install -r requirements-bridge.txt`, dann `python manage.py bridge`.
 
 **Abruflimit:** Vaillant sperrt Konten bei zu vielen Abfragen vorübergehend, Grenzen sind nicht dokumentiert. Eine Abfrage kostet 5 API-Anfragen, die Anmeldung einmalig weitere. Der Abstand (`VAILLANT_LIVE_MINUTES`) beträgt mindestens 10 Minuten, nach Fehlern verdoppelt er sich bis auf 6 Stunden. Läuft die Web-App mit demselben Konto, dort `VAILLANT_MAX_AGE_HOURS=20` setzen, damit sie nur noch einmal täglich abfragt.
+
+### Steuern
+
+Mit `VAILLANT_CONTROL=true` nimmt die Brücke JSON-Befehle auf `vaillant/set` an und antwortet auf `vaillant/result` mit `{"id", "ok", "message"}`. Die `id` ist frei wählbar und kommt mit der Antwort zurück.
+
+| `action` | Weitere Felder | Wirkung |
+| --- | --- | --- |
+| `room_override` | `temperature` 16–25 °C in 0,5er-Schritten, `hours` 1–24 | Raumtemperatur auf Zeit, danach gilt wieder das Programm |
+| `room_program` | | Sofort zurück zum Programm |
+| `hot_water_boost` | | Warmwasser einmal aufheizen |
+| `hot_water_stop` | | Aufheizen beenden |
+| `hot_water_setpoint` | `temperature` 45–60 °C | Solltemperatur dauerhaft ändern |
+
+```bash
+mosquitto_pub -t vaillant/set -m '{"id": 1, "action": "room_override", "temperature": 21.5, "hours": 3}'
+```
+
+- Die Grenzen stehen in `app/control.py` und gelten für jeden Absender. Heizkurve, Betriebsarten und Zeitprogramme fehlen absichtlich, weil dort ein falscher Wert unbemerkt bestehen bliebe.
+- Befehle nie mit `retain` senden, die Brücke ignoriert solche. Höchstens 12 Befehle pro Stunde, jeder kostet etwa 8 API-Anfragen.
+- Wer auf den Broker zugreifen kann, kann schalten. Der Broker gehört deshalb nicht ins Internet und bekommt am besten eine Anmeldung.
+- Die Brücke bedient den ersten Raum und den ersten Speicher der Anlage.
 
 ## Kennzahlen
 

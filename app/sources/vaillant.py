@@ -109,6 +109,8 @@ def live_values(system) -> dict:
                 "temperature": _rounded(zone.current_room_temperature),
                 "setpoint": _rounded(zone.desired_room_temperature_setpoint),
                 "humidity": _rounded(zone.current_room_humidity),
+                "mode": zone.heating.operation_mode_heating,
+                "override_until": zone.quick_veto_end_date_time.isoformat() if zone.quick_veto_ongoing else None,
             }
             for zone in system.zones
         ],

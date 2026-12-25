@@ -70,6 +70,7 @@ class Settings:
     vaillant_days_back: int
     vaillant_chunk_pause: float
     vaillant_live_minutes: float
+    vaillant_control: bool
 
     # MQTT bridge (manage.py bridge)
     mqtt_host: str | None
@@ -141,6 +142,7 @@ def load_settings() -> Settings:
         vaillant_days_back=int(_env("VAILLANT_DAYS_BACK", "45")),
         vaillant_chunk_pause=float(_env("VAILLANT_CHUNK_PAUSE", "5")),
         vaillant_live_minutes=float(_env("VAILLANT_LIVE_MINUTES", "30")),
+        vaillant_control=_bool("VAILLANT_CONTROL", False),
         mqtt_host=_env("MQTT_HOST"),
         mqtt_port=int(_env("MQTT_PORT", "1883")),
         mqtt_user=_env("MQTT_USER"),

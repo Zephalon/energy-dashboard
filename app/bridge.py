@@ -1,10 +1,11 @@
-"""MQTT bridge: publishes live values of the heat pump, read-only.
+"""MQTT bridge: publishes live values of the heat pump and, if enabled, accepts a few commands.
 
-Two retained JSON topics:
-  <prefix>/state   readings of the last successful poll, "updated" is its time (UTC)
-  <prefix>/bridge  {"online", "error"}; the broker sets online to false when the bridge dies
-
-The bridge subscribes to nothing, so nothing in the house can be switched through it.
+Topics, all JSON:
+  <prefix>/state   retained, readings of the last successful poll, "updated" is its time (UTC)
+  <prefix>/bridge  retained, {"online", "error", "control"}; the broker sets online to false when the bridge dies,
+                   "control" holds the limits for commands or null when they are switched off
+  <prefix>/set     commands, see control.py; only subscribed with VAILLANT_CONTROL=true
+  <prefix>/result  {"id", "ok", "message"} for each command
 """
 
 from __future__ import annotations
@@ -12,7 +13,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections import deque
+from datetime import datetime, timedelta
+from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
+from . import control
 from .db import utcnow
 from .settings import Settings
 from .sources import vaillant
@@ -20,25 +26,33 @@ from .sources import vaillant
 log = logging.getLogger(__name__)
 
 MAX_PAUSE = 6 * 3600  # seconds between two attempts while the API keeps failing
+SETTLE_SECONDS = 10  # the cloud returns old values right after a change
+MAX_COMMANDS_PER_HOUR = 12  # each one costs about 8 API requests
 
 
 def to_json(values: dict, **options) -> str:
     return json.dumps(values, ensure_ascii=False, **options)
 
 
+def _describe(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc}"[:300]
+
+
 class Publisher:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, on_command: Callable[[bytes], None] | None = None):
+        """on_command is called from the MQTT thread. Without it nothing is subscribed."""
         import paho.mqtt.client as mqtt
 
         self._prefix = settings.mqtt_prefix
-        self._status = {"online": True, "error": None}
+        self._status = {"online": True, "error": None, "control": control.LIMITS if on_command else None}
+        self._on_command = on_command
         self._client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="energy-dashboard-bridge")
         self._client.enable_logger(log)
         if settings.mqtt_user:
             self._client.username_pw_set(settings.mqtt_user, settings.mqtt_password)
         self._client.will_set(self._topic("bridge"), to_json({**self._status, "online": False}), qos=1, retain=True)
-        # The will overwrites the status whenever the connection drops, so it is sent again on every connect
-        self._client.on_connect = lambda *_: self.status()
+        self._client.on_connect = self._connected
+        self._client.on_message = self._received
         self._client.connect_async(settings.mqtt_host, settings.mqtt_port)
         self._client.loop_start()  # connects and reconnects in the background
 
@@ -50,21 +64,119 @@ class Publisher:
         self._status.update(changes)
         self._publish("bridge", self._status)
 
-    def _publish(self, name: str, values: dict) -> None:
-        self._client.publish(self._topic(name), to_json(values), qos=1, retain=True)
+    def result(self, command_id: Any, ok: bool, message: str) -> None:
+        log.info("Befehl %s: %s", "ausgeführt" if ok else "abgelehnt", message)
+        self._publish("result", {"id": command_id, "ok": ok, "message": message}, retain=False)
+
+    def _connected(self, client, *_) -> None:
+        self.status()  # the will overwrites the status whenever the connection drops
+        if self._on_command:
+            client.subscribe(self._topic("set"), qos=1)
+
+    def _received(self, _client, _userdata, message) -> None:
+        # A stored command would run again on every restart, so it never counts
+        if message.retain:
+            log.warning("Gespeicherten Befehl ignoriert")
+        else:
+            self._on_command(message.payload)
+
+    def _publish(self, name: str, values: dict, retain: bool = True) -> None:
+        self._client.publish(self._topic(name), to_json(values), qos=1, retain=retain)
 
     def _topic(self, name: str) -> str:
         return f"{self._prefix}/{name}"
 
 
-async def _read(api, homes: list) -> dict:
-    async for system in api.get_systems(homes=homes, include_connection_status=True, include_mpc=True):
-        return {"updated": utcnow(), **vaillant.live_values(system)}  # a house has one system
-    raise RuntimeError("Keine unterstützte Anlage im myVAILLANT-Konto gefunden")
+class Bridge:
+    def __init__(self, settings: Settings):
+        self._settings = settings
+        self._interval = settings.vaillant_live_minutes * 60
+        self._commands: asyncio.Queue[control.Command] = asyncio.Queue()
+        self._accepted: deque[float] = deque(maxlen=MAX_COMMANDS_PER_HOUR)
+        self._unavailable: str | None = "Die Brücke startet gerade."  # reason why commands are refused
+
+    async def run(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        on_command = lambda payload: self._loop.call_soon_threadsafe(self._accept, payload)  # noqa: E731
+        self._publisher = Publisher(self._settings, on_command if self._settings.vaillant_control else None)
+        self._failures = 0
+        while True:
+            try:
+                await self._session()
+            except Exception as exc:  # unofficial API, anything can break
+                await self._pause(_describe(exc))
+
+    async def _session(self) -> None:
+        """Polls and runs commands with one login, until the first error of the API."""
+        async with vaillant.connect(self._settings) as api:
+            homes = await _homes(api)
+            while True:
+                self._publisher.state(_state(await _system(api, homes, live=True)))
+                self._failures, self._unavailable = 0, None
+                log.info("Live-Werte gesendet (%s API-Anfragen seit Anmeldung)", api.aiohttp_session.request_count)
+                try:
+                    command = await asyncio.wait_for(self._commands.get(), self._interval)
+                except asyncio.TimeoutError:
+                    await _renew(api)
+                else:
+                    await self._execute(api, homes, command)
+                    await asyncio.sleep(SETTLE_SECONDS)
+
+    async def _pause(self, message: str) -> None:
+        pause = min(self._interval * 2**self._failures, MAX_PAUSE)
+        self._failures += 1
+        until = datetime.now(ZoneInfo(self._settings.timezone)) + timedelta(seconds=pause)
+        self._unavailable = f"Vaillant ist nicht erreichbar, nächster Versuch um {until:%H:%M} Uhr."
+        log.warning("Abruf fehlgeschlagen, nächster Versuch um %s Uhr: %s", f"{until:%H:%M}", message)
+        self._publisher.status(error=message)
+        while not self._commands.empty():
+            self._publisher.result(self._commands.get_nowait().id, False, self._unavailable)
+        await asyncio.sleep(pause)
+
+    def _accept(self, payload: bytes) -> None:
+        """Queues a command or refuses it, without any API request."""
+        command = None
+        try:
+            command = control.parse(payload)
+            if self._unavailable:
+                raise control.CommandError(self._unavailable)
+            now = self._loop.time()
+            if len(self._accepted) == MAX_COMMANDS_PER_HOUR and now - self._accepted[0] < 3600:
+                raise control.CommandError("Zu viele Befehle in einer Stunde, bitte später noch einmal.")
+        except control.CommandError as exc:
+            self._publisher.result(command and command.id, False, str(exc))
+        else:
+            self._accepted.append(now)
+            self._commands.put_nowait(command)
+
+    async def _execute(self, api, homes: list, command: control.Command) -> None:
+        """A failed command does not end the session: if the API is down, the next poll notices it."""
+        try:
+            await _renew(api)
+            # The library picks the request by the current state, the last poll can be half an hour old
+            message = await command.run(api, await _system(api, homes), **command.values)
+        except control.CommandError as exc:
+            self._publisher.result(command.id, False, str(exc))
+        except Exception as exc:
+            log.warning("Befehl fehlgeschlagen: %s", _describe(exc))
+            self._publisher.result(command.id, False, "Vaillant hat den Befehl nicht angenommen.")
+        else:
+            self._publisher.result(command.id, True, message)
 
 
 async def _homes(api) -> list:
     return [home async for home in api.get_homes()]
+
+
+async def _system(api, homes: list, live: bool = False):
+    """The system of the house, with live=True including connection status and current power."""
+    async for system in api.get_systems(homes=homes, include_connection_status=live, include_mpc=live):
+        return system  # a house has one
+    raise RuntimeError("Keine unterstützte Anlage im myVAILLANT-Konto gefunden")
+
+
+def _state(system) -> dict:
+    return {"updated": utcnow(), **vaillant.live_values(system)}
 
 
 async def _renew(api) -> None:
@@ -74,32 +186,9 @@ async def _renew(api) -> None:
         await api.login()
 
 
-async def _poll(settings: Settings, publisher: Publisher) -> None:
-    interval = settings.vaillant_live_minutes * 60
-    failures = 0
-    while True:
-        try:
-            async with vaillant.connect(settings) as api:
-                homes = await _homes(api)
-                while True:
-                    values = await _read(api, homes)
-                    publisher.state(values)
-                    failures = 0
-                    log.info("Live-Werte gesendet (%s API-Anfragen seit Anmeldung)", api.aiohttp_session.request_count)
-                    await asyncio.sleep(interval)
-                    await _renew(api)
-        except Exception as exc:  # unofficial API, anything can break
-            message = f"{type(exc).__name__}: {exc}"[:300]
-            pause = min(interval * 2**failures, MAX_PAUSE)
-            failures += 1
-            log.warning("Abruf fehlgeschlagen, nächster Versuch in %.0f min: %s", pause / 60, message)
-            publisher.status(error=message)
-            await asyncio.sleep(pause)
-
-
 def run(settings: Settings) -> None:
     settings.require_bridge()
-    asyncio.run(_poll(settings, Publisher(settings)))
+    asyncio.run(Bridge(settings).run())
 
 
 def read_once(settings: Settings) -> dict:
@@ -107,6 +196,6 @@ def read_once(settings: Settings) -> dict:
 
     async def read() -> dict:
         async with vaillant.connect(settings) as api:
-            return await _read(api, await _homes(api))
+            return _state(await _system(api, await _homes(api), live=True))
 
     return asyncio.run(read())

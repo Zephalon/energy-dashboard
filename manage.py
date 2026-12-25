@@ -81,7 +81,7 @@ def main() -> None:
     p_back.add_argument("--source", choices=list(SOURCES))
     p_back.set_defaults(func=cmd_sync, force=True)
 
-    p_bridge = sub.add_parser("bridge", help="Live-Werte der Wärmepumpe laufend per MQTT senden (nur lesend)")
+    p_bridge = sub.add_parser("bridge", help="Live-Werte der Wärmepumpe laufend per MQTT senden, auf Wunsch mit Steuerung")
     p_bridge.add_argument("--once", action="store_true", help="Einmal abfragen und ausgeben, ohne MQTT")
     p_bridge.set_defaults(func=cmd_bridge)
 
