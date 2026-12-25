@@ -29,9 +29,11 @@ Kleine, passwortgeschützte Flask-App für das eigene Zuhause. Sie holt Tageswer
 
 ```
 passenger_wsgi.py      Einstieg für Phusion Passenger (bindet optional packages/ ein)
-manage.py              CLI: sync, backfill, hash-password
+manage.py              CLI: sync, backfill, bridge, hash-password
 build.sh               Baut ein Upload-Bundle mit Linux-Wheels nach build/
 requirements.txt
+requirements-bridge.txt  Zusätzlich für die MQTT-Brücke
+Dockerfile, compose.yaml Container der MQTT-Brücke
 .env.example           Vorlage für die Konfiguration
 app/
   __init__.py          App-Factory, Security-Header
@@ -39,6 +41,7 @@ app/
   auth.py              Login, Logout, CSRF, Login-Sperre
   db.py                SQLite: daily(day, source, metric, kwh), sync_state, login_failures
   sync.py              Sync mit Max-Alter pro Quelle + Datei-Lock
+  bridge.py            MQTT-Brücke: Live-Werte der Wärmepumpe (nur lesend)
   metrics.py           Monatsaggregation, abgeleitete Kennzahlen, Spalten- und Chartdefinition
   views.py             Übersicht (/), Prognosen (/prognosen), Energieausweis (/energieausweis) und Sync-Endpoint (/sync)
   forecast.py          Heizkennlinie: Heizwärme und WP-Strom über der Außentemperatur
@@ -128,6 +131,7 @@ python manage.py hash-password                                  # APP_PASSWORD_H
 ```bash
 python manage.py sync [--source sax|vaillant|dwd] [--force]
 python manage.py backfill --from YYYY-MM [--to YYYY-MM] [--source sax|vaillant|dwd]
+python manage.py bridge [--once]
 python manage.py hash-password
 ```
 
@@ -151,6 +155,27 @@ Auf vielen Shared-Hostern gibt es kein venv. `passenger_wsgi.py` hängt stattdes
 7. **Scheduler** einrichten (Cron, falls verfügbar, sonst cron-job.org, siehe oben).
 
 Nach Code-Änderungen startet Passenger die App neu, wenn `tmp/restart.txt` im App-Root angefasst wird (`mkdir -p tmp && touch tmp/restart.txt`).
+
+## MQTT-Brücke (Live-Werte, z. B. für Node-RED)
+
+`manage.py bridge` fragt die Wärmepumpe alle 30 Minuten ab und sendet die Live-Werte an einen MQTT-Broker. Sie läuft getrennt von der Web-App, braucht weder deren Datenbank noch Login und liest nur: Sie abonniert keine Topics, schalten lässt sich darüber nichts.
+
+| Topic (retained) | Inhalt |
+| --- | --- |
+| `vaillant/state` | Werte der letzten erfolgreichen Abfrage: `updated` (UTC), `connected`, `mode` (`STANDBY`, `HEATING`, `DHW`, `COOLING`), `power` in W, `outdoor_temperature`, `water_pressure`, dazu je Eintrag `circuits` (Vorlauf), `hot_water` und `zones` (Räume). `null` = liefert der Regler nicht |
+| `vaillant/bridge` | `online` (setzt der Broker auf `false`, wenn die Brücke ausfällt) und `error` der letzten Abfrage |
+
+Mit Docker, neben einem vorhandenen Broker-Container. In der `.env` genügen `VAILLANT_USER`, `VAILLANT_PASSWORD` und `MQTT_HOST` (Name des Broker-Containers):
+
+```bash
+docker compose build
+docker compose run --rm vaillant-bridge python manage.py bridge --once   # Test: zeigt die Werte, sendet nichts
+docker compose up -d
+```
+
+Das Docker-Netz des Brokers heißt in `compose.yaml` standardmäßig `iotstack_default`, ein anderes setzt `MQTT_NETWORK` in der `.env`. Die `.env` muss dem Benutzer mit der ID 1000 gehören. Ohne Docker: `pip install -r requirements-bridge.txt`, dann `python manage.py bridge`.
+
+**Abruflimit:** Vaillant sperrt Konten bei zu vielen Abfragen vorübergehend, Grenzen sind nicht dokumentiert. Eine Abfrage kostet 5 API-Anfragen, die Anmeldung einmalig weitere. Der Abstand (`VAILLANT_LIVE_MINUTES`) beträgt mindestens 10 Minuten, nach Fehlern verdoppelt er sich bis auf 6 Stunden. Läuft die Web-App mit demselben Konto, dort `VAILLANT_MAX_AGE_HOURS=20` setzen, damit sie nur noch einmal täglich abfragt.
 
 ## Kennzahlen
 

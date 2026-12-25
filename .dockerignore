@@ -1,0 +1,6 @@
+# Only what the image needs, so .env and data/ never end up in it
+*
+!app
+!manage.py
+!requirements*.txt
+**/__pycache__

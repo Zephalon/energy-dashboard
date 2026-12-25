@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Kommandozeile für Sync, Backfill und Passwort-Hash.
+"""Kommandozeile für Sync, Backfill, MQTT-Brücke und Passwort-Hash.
 
   python manage.py sync [--source sax|vaillant] [--force]
   python manage.py backfill --from 2025-01 [--to 2026-10] [--source vaillant]
+  python manage.py bridge [--once]
   python manage.py hash-password
 """
 
@@ -51,6 +52,17 @@ def cmd_sync(args) -> None:
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
+def cmd_bridge(args) -> None:
+    from app import bridge
+    from app.settings import load_settings
+
+    settings = load_settings()
+    if args.once:
+        print(bridge.to_json(bridge.read_once(settings), indent=2))
+    else:
+        bridge.run(settings)
+
+
 def main() -> None:
     from app.sync import SOURCES
 
@@ -68,6 +80,10 @@ def main() -> None:
     p_back.add_argument("--to", dest="to_month", metavar="YYYY-MM")
     p_back.add_argument("--source", choices=list(SOURCES))
     p_back.set_defaults(func=cmd_sync, force=True)
+
+    p_bridge = sub.add_parser("bridge", help="Live-Werte der Wärmepumpe laufend per MQTT senden (nur lesend)")
+    p_bridge.add_argument("--once", action="store_true", help="Einmal abfragen und ausgeben, ohne MQTT")
+    p_bridge.set_defaults(func=cmd_bridge)
 
     p_hash = sub.add_parser("hash-password", help="Hash für APP_PASSWORD_HASH erzeugen")
     p_hash.set_defaults(func=cmd_hash_password)

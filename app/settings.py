@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from flask import current_app
 
 ROOT = Path(__file__).resolve().parent.parent
+MIN_LIVE_MINUTES = 10  # polling Vaillant more often risks a temporary ban of the account
 
 
 def _env(name: str, default: str | None = None) -> str | None:
@@ -28,6 +29,12 @@ def _float(name: str) -> float | None:
 def _positive(name: str) -> float | None:
     number = _float(name)
     return number if number is not None and number > 0 else None
+
+
+def _require(**values: str | None) -> None:
+    missing = [name for name, value in values.items() if not value]
+    if missing:
+        raise RuntimeError(f"Fehlende Umgebungsvariablen: {', '.join(missing)}")
 
 
 @dataclass(frozen=True)
@@ -62,6 +69,14 @@ class Settings:
     vaillant_max_age_hours: float
     vaillant_days_back: int
     vaillant_chunk_pause: float
+    vaillant_live_minutes: float
+
+    # MQTT bridge (manage.py bridge)
+    mqtt_host: str | None
+    mqtt_port: int
+    mqtt_user: str | None
+    mqtt_password: str | None
+    mqtt_prefix: str
 
     latitude: float | None
     longitude: float | None
@@ -84,16 +99,16 @@ class Settings:
         return enabled
 
     def require_web(self) -> None:
-        missing = [
-            name
-            for name, value in (
-                ("SECRET_KEY", self.secret_key),
-                ("APP_PASSWORD_HASH", self.password_hash),
-            )
-            if not value
-        ]
-        if missing:
-            raise RuntimeError(f"Fehlende Umgebungsvariablen: {', '.join(missing)}")
+        _require(SECRET_KEY=self.secret_key, APP_PASSWORD_HASH=self.password_hash)
+
+    def require_vaillant(self) -> None:
+        _require(VAILLANT_USER=self.vaillant_user, VAILLANT_PASSWORD=self.vaillant_password)
+
+    def require_bridge(self) -> None:
+        self.require_vaillant()
+        _require(MQTT_HOST=self.mqtt_host)
+        if self.vaillant_live_minutes < MIN_LIVE_MINUTES:
+            raise RuntimeError(f"VAILLANT_LIVE_MINUTES muss mindestens {MIN_LIVE_MINUTES} sein (Abruflimit).")
 
 
 def load_settings() -> Settings:
@@ -125,6 +140,12 @@ def load_settings() -> Settings:
         vaillant_max_age_hours=float(_env("VAILLANT_MAX_AGE_HOURS", "1")),
         vaillant_days_back=int(_env("VAILLANT_DAYS_BACK", "45")),
         vaillant_chunk_pause=float(_env("VAILLANT_CHUNK_PAUSE", "5")),
+        vaillant_live_minutes=float(_env("VAILLANT_LIVE_MINUTES", "30")),
+        mqtt_host=_env("MQTT_HOST"),
+        mqtt_port=int(_env("MQTT_PORT", "1883")),
+        mqtt_user=_env("MQTT_USER"),
+        mqtt_password=_env("MQTT_PASSWORD"),
+        mqtt_prefix=_env("MQTT_PREFIX", "vaillant"),
         latitude=_float("LATITUDE"),
         longitude=_float("LONGITUDE"),
         dwd_max_age_hours=float(_env("DWD_MAX_AGE_HOURS", "12")),

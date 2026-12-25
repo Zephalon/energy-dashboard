@@ -28,23 +28,29 @@ MODES = {
 }
 
 
+def connect(settings: Settings):
+    """Logged-in API session, use with `async with`."""
+    from myPyllant.api import MyPyllantAPI
+
+    return MyPyllantAPI(
+        settings.vaillant_user,
+        settings.vaillant_password,
+        settings.vaillant_brand,
+        settings.vaillant_country,
+    )
+
+
 def fetch(settings: Settings, start: date, end: date) -> list[Row]:
     return asyncio.run(_fetch(settings, start, end))
 
 
 async def _fetch(settings: Settings, start: date, end: date) -> list[Row]:
-    from myPyllant.api import MyPyllantAPI
     from myPyllant.enums import DeviceDataBucketResolution
 
     tz = ZoneInfo(settings.timezone)
     totals: dict[tuple[str, str], float] = defaultdict(float)
 
-    async with MyPyllantAPI(
-        settings.vaillant_user,
-        settings.vaillant_password,
-        settings.vaillant_brand,
-        settings.vaillant_country,
-    ) as api:
+    async with connect(settings) as api:
         async for system in api.get_systems():
             for device in system.devices:
                 first = device.first_data.astimezone(tz).date() if device.first_data else start
@@ -69,6 +75,48 @@ async def _fetch(settings: Settings, start: date, end: date) -> list[Row]:
                                 totals[(day.isoformat(), metric)] += bucket.value / 1000
 
     return [(day, metric, round(kwh, 3)) for (day, metric), kwh in sorted(totals.items())]
+
+
+def live_values(system) -> dict:
+    """Current readings of one system. None marks values the controller does not deliver."""
+    powers = [device.current_power for device in system.devices if device.current_power is not None]
+    return {
+        "connected": system.connected,  # False: the gateway is offline and the cloud repeats old readings
+        "mode": system.energy_manager_state,
+        "power": sum(powers) if powers else None,  # W, all heat generators
+        "outdoor_temperature": _rounded(system.outdoor_temperature),
+        "water_pressure": _rounded(system.water_pressure),
+        "circuits": [
+            {
+                "state": circuit.circuit_state,
+                "flow_temperature": _rounded(circuit.current_circuit_flow_temperature),
+                "flow_setpoint": _rounded(circuit.heating_circuit_flow_setpoint),
+            }
+            for circuit in system.circuits
+            if circuit.current_circuit_flow_temperature is not None  # the controller also lists unused circuits
+        ],
+        "hot_water": [
+            {
+                "temperature": _rounded(tank.current_dhw_temperature),
+                "setpoint": _rounded(tank.tapping_setpoint),
+                "boost": tank.is_cylinder_boosting,
+            }
+            for tank in system.domestic_hot_water
+        ],
+        "zones": [
+            {
+                "name": zone.name,
+                "temperature": _rounded(zone.current_room_temperature),
+                "setpoint": _rounded(zone.desired_room_temperature_setpoint),
+                "humidity": _rounded(zone.current_room_humidity),
+            }
+            for zone in system.zones
+        ],
+    }
+
+
+def _rounded(value: float | None) -> float | None:
+    return None if value is None else round(value, 1)
 
 
 def _metric(series) -> str | None:
