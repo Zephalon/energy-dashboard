@@ -43,6 +43,7 @@ app/
   sync.py              Sync mit Max-Alter pro Quelle + Datei-Lock
   bridge.py            MQTT-Brücke: Live-Werte der Wärmepumpe, nimmt auf Wunsch Befehle an
   control.py           Befehle der Brücke mit festen Grenzen
+  automation.py        Warmwasser-Automatik der Brücke: Soll nach Solarertrag, Schnellheizen
   metrics.py           Monatsaggregation, abgeleitete Kennzahlen, Spalten- und Chartdefinition
   views.py             Übersicht (/), Prognosen (/prognosen), Energieausweis (/energieausweis) und Sync-Endpoint (/sync)
   forecast.py          Heizkennlinie: Heizwärme und WP-Strom über der Außentemperatur
@@ -188,7 +189,8 @@ Mit `VAILLANT_CONTROL=true` nimmt die Brücke JSON-Befehle auf `vaillant/set` an
 | `room_program` | | Sofort zurück zum Programm |
 | `hot_water_boost` | | Warmwasser einmal aufheizen |
 | `hot_water_stop` | | Aufheizen beenden |
-| `hot_water_setpoint` | `temperature` 45–60 °C | Solltemperatur dauerhaft ändern |
+| `hot_water_setpoint` | `temperature` 45–65 °C | Solltemperatur dauerhaft ändern, nur bei ausgeschalteter Automatik |
+| `auto_on`, `auto_off` | | [Warmwasser-Automatik](#warmwasser-automatik) schalten, anfangs aus |
 
 ```bash
 mosquitto_pub -t vaillant/set -m '{"id": 1, "action": "room_override", "temperature": 21.5, "hours": 3}'
@@ -198,6 +200,22 @@ mosquitto_pub -t vaillant/set -m '{"id": 1, "action": "room_override", "temperat
 - Befehle nie mit `retain` senden, die Brücke ignoriert solche. Höchstens 12 Befehle pro Stunde, jeder kostet etwa 8 API-Anfragen.
 - Wer auf den Broker zugreifen kann, kann schalten. Der Broker gehört deshalb nicht ins Internet und bekommt am besten eine Anmeldung.
 - Die Brücke bedient den ersten Raum und den ersten Speicher der Anlage.
+- Über 60 °C besteht an der Zapfstelle Verbrühungsgefahr, wenn kein Thermostatmischer eingebaut ist.
+
+### Warmwasser-Automatik
+
+Nach jeder Abfrage prüft die Brücke zwei Regeln. Alle Werte stehen als Konstanten oben in `app/automation.py`.
+
+- **Soll nach Solarertrag:** 55 °C bis 10 kWh erwartetem Tagesertrag, 65 °C ab 30 kWh, dazwischen linear. Höchstens das, was die Anlage erlaubt. Ohne aktuelle Prognose (älter als 6 Stunden) gelten 55 °C.
+- **Schnellheizen:** Unter 40 °C wird sofort bis 45 °C geheizt, auch außerhalb der Warmwasser-Zeiten. Dafür steht das Soll so lange auf 45 °C, denn die Anlage heizt beim einmaligen Aufheizen immer bis zum Soll. Innerhalb der Warmwasser-Zeiten heizt der Regler ohnehin. Bricht jemand das Schnellheizen ab, pausiert es 2 Stunden.
+
+Die Prognose liefert ein anderes Programm, z. B. Node-RED, mindestens alle 6 Stunden auf `vaillant/forecast`:
+
+```json
+{"kwh": 14.2, "updated": "2026-06-01T08:00:00Z"}
+```
+
+Den Stand zeigt `vaillant/auto` (retained): `enabled`, `message`, `expected_kwh`, `quick` und `retry_after`. Damit überlebt die Automatik auch einen Neustart, der Broker muss gespeicherte Nachrichten also behalten. Ist die Warmwasserbereitung an der Anlage ausgeschaltet oder im Urlaubsmodus, greift die Automatik nicht ein. Änderungen am Soll in der myVAILLANT-App überschreibt sie bei der nächsten Abfrage.
 
 ## Kennzahlen
 

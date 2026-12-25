@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable
 LIMITS = {
     "room": {"min": 16, "max": 25, "step": 0.5},  # °C
     "hours": {"min": 1, "max": 24, "step": 1},
-    "hot_water": {"min": 45, "max": 60, "step": 1},  # °C, permanently lower values favour legionella
+    "hot_water": {"min": 45, "max": 65, "step": 1},  # °C, lower values favour legionella, higher ones scald
 }
 
 
@@ -24,6 +24,7 @@ class CommandError(ValueError):
 
 @dataclass(frozen=True)
 class Command:
+    action: str
     id: Any  # chosen by the sender, comes back with the result
     values: dict[str, float]
     run: Callable[..., Awaitable[str]]
@@ -42,17 +43,17 @@ async def _room_program(api, system) -> str:
 
 
 async def _hot_water_boost(api, system) -> str:
-    await api.boost_domestic_hot_water(_tank(system))
+    await api.boost_domestic_hot_water(tank(system))
     return "Warmwasser wird einmal aufgeheizt"
 
 
 async def _hot_water_stop(api, system) -> str:
-    await api.cancel_hot_water_boost(_tank(system))
+    await api.cancel_hot_water_boost(tank(system))
     return "Aufheizen beendet"
 
 
 async def _hot_water_setpoint(api, system, temperature: float) -> str:
-    await api.set_domestic_hot_water_temperature(_tank(system), int(temperature))
+    await api.set_domestic_hot_water_temperature(tank(system), int(temperature))
     return f"Warmwasser: Soll auf {_number(temperature)} °C gestellt"
 
 
@@ -66,14 +67,16 @@ ACTIONS = {
 }
 
 
-def parse(payload: bytes) -> Command:
+def parse(payload: bytes, actions: dict = ACTIONS) -> Command:
     """Checks a JSON command such as {"action": "room_override", "temperature": 21.5, "hours": 3} without any API call."""
     try:
         data = json.loads(payload)
-        run, parameters = ACTIONS[data["action"]]
+        action = data["action"]
+        run, parameters = actions[action]
     except (ValueError, KeyError, TypeError):
         raise CommandError("Unbekannter Befehl.") from None
-    return Command(data.get("id"), {name: _checked(data.get(name), LIMITS[key]) for name, key in parameters.items()}, run)
+    values = {name: _checked(data.get(name), LIMITS[key]) for name, key in parameters.items()}
+    return Command(action, data.get("id"), values, run)
 
 
 def _checked(value: Any, limit: dict[str, float]) -> float:
@@ -84,7 +87,7 @@ def _checked(value: Any, limit: dict[str, float]) -> float:
     return value
 
 
-def _tank(system):
+def tank(system):
     return _first(system.domestic_hot_water, "Die Anlage meldet keinen Warmwasserspeicher.")
 
 
