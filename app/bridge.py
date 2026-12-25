@@ -6,8 +6,9 @@ Topics, all JSON:
                    "control" holds the limits for commands or null when they are switched off
   <prefix>/set     commands, see control.py; only subscribed with VAILLANT_CONTROL=true
   <prefix>/result  {"id", "ok", "message"} for each command
-  <prefix>/auto    retained, status of the automatic hot water, see automation.py; also its memory across restarts
+  <prefix>/auto    retained, status of the automatic rules, see automation.py; also its memory across restarts
   <prefix>/forecast  expected solar yield of today for the automation, {"kwh", "updated"}, may be retained
+  <prefix>/surplus   power fed into the grid for the automation, {"w", "updated"}, negative while drawing, may be retained
 """
 
 from __future__ import annotations
@@ -103,13 +104,15 @@ class Bridge:
         self._commands: asyncio.Queue[control.Command] = asyncio.Queue()
         self._accepted: deque[float] = deque(maxlen=MAX_COMMANDS_PER_HOUR)
         self._unavailable: str | None = "Die Brücke startet gerade."  # reason why commands are refused
-        self._automation = Automation(settings.timezone)
+        self._automation = Automation(partial(datetime.now, ZoneInfo(settings.timezone)))
         self._restored = asyncio.Event()  # until then the automation neither acts nor overwrites its stored status
         self._failures = 0
 
     async def run(self) -> None:
         self._loop = asyncio.get_running_loop()
-        handlers = {"set": self._accept, "auto": self._restore, "forecast": self._forecast} if self._settings.vaillant_control else {}
+        handlers = {}
+        if self._settings.vaillant_control:
+            handlers = {"set": self._accept, "auto": self._restore, **{name: partial(self._read, name) for name in self._automation.readings}}
         self._publisher = Publisher(
             self._settings,
             {name: partial(self._loop.call_soon_threadsafe, handler) for name, handler in handlers.items()},
@@ -163,14 +166,8 @@ class Bridge:
         """True if the automation changed something."""
         if not self._settings.vaillant_control or not self._restored.is_set():
             return False
-        try:
-            changed = await self._automation.step(api, system)
-        except Exception as exc:  # tried again after the next poll
-            log.warning("Automatik fehlgeschlagen: %s", _describe(exc))
-            changed = False
+        changed = await self._automation.step(api, system)
         self._publish_automation()
-        if changed:
-            log.info("Automatik: %s", self._automation.status()["message"])
         return changed
 
     def _publish_automation(self) -> None:
@@ -185,11 +182,11 @@ class Bridge:
             log.warning("Gespeicherter Stand der Automatik ist unlesbar")
         self._restored.set()
 
-    def _forecast(self, payload: bytes, _stored: bool) -> None:
+    def _read(self, name: str, payload: bytes, _stored: bool) -> None:
         try:
-            self._automation.forecast(payload)
+            self._automation.readings[name].take(payload)
         except (ValueError, KeyError, TypeError):
-            log.warning("Ertragsprognose ist unlesbar")
+            log.warning("Nachricht auf %s ist unlesbar", name)
 
     def _accept(self, payload: bytes, stored: bool) -> None:
         """Queues a command or refuses it, without any API request."""
@@ -199,7 +196,7 @@ class Bridge:
         command = None
         try:
             command = control.parse(payload, {**control.ACTIONS, **self._automation.actions})
-            if command.action == "hot_water_setpoint" and self._automation.enabled:
+            if command.action == "hot_water_setpoint" and self._automation.hot_water.enabled:
                 raise control.CommandError("Die Automatik bestimmt das Soll, bitte zuerst ausschalten.")
             if self._unavailable:
                 raise control.CommandError(self._unavailable)
@@ -224,6 +221,7 @@ class Bridge:
             log.warning("Befehl fehlgeschlagen: %s", _describe(exc))
             self._publisher.result(command.id, False, "Vaillant hat den Befehl nicht angenommen.")
         else:
+            self._automation.room.taken_over(command.action)
             self._publisher.result(command.id, True, message)
         self._publish_automation()
 

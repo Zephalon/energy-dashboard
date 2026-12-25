@@ -31,15 +31,15 @@ class Command:
 
 
 async def _room_override(api, system, temperature: float, hours: float) -> str:
-    zone = _first(system.zones, "Die Anlage meldet keinen Raum.")
-    await api.quick_veto_zone_temperature(zone, temperature, hours)
-    return f"{zone.name}: {_number(temperature)} °C für {_number(hours)} Std. eingestellt"
+    target = zone(system)
+    await api.quick_veto_zone_temperature(target, temperature, hours)
+    return f"{target.name}: {number(temperature)} °C für {number(hours)} Std. eingestellt"
 
 
 async def _room_program(api, system) -> str:
-    zone = _first(system.zones, "Die Anlage meldet keinen Raum.")
-    await api.cancel_quick_veto_zone_temperature(zone)
-    return f"{zone.name}: wieder nach Programm"
+    target = zone(system)
+    await api.cancel_quick_veto_zone_temperature(target)
+    return f"{target.name}: wieder nach Programm"
 
 
 async def _hot_water_boost(api, system) -> str:
@@ -54,7 +54,7 @@ async def _hot_water_stop(api, system) -> str:
 
 async def _hot_water_setpoint(api, system, temperature: float) -> str:
     await api.set_domestic_hot_water_temperature(tank(system), int(temperature))
-    return f"Warmwasser: Soll auf {_number(temperature)} °C gestellt"
+    return f"Warmwasser: Soll auf {number(temperature)} °C gestellt"
 
 
 # action: (function, {parameter: key in LIMITS})
@@ -83,8 +83,12 @@ def _checked(value: Any, limit: dict[str, float]) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise CommandError("Im Befehl fehlt eine Zahl.")
     if not limit["min"] <= value <= limit["max"] or value % limit["step"]:
-        raise CommandError(f"{_number(value)} ist nicht erlaubt, möglich sind {limit['min']} bis {limit['max']}.")
+        raise CommandError(f"{number(value)} ist nicht erlaubt, möglich sind {limit['min']} bis {limit['max']}.")
     return value
+
+
+def zone(system):
+    return _first(system.zones, "Die Anlage meldet keinen Raum.")
 
 
 def tank(system):
@@ -97,5 +101,5 @@ def _first(items: list, message: str):
     return items[0]
 
 
-def _number(value: float) -> str:
+def number(value: float) -> str:
     return f"{value:g}".replace(".", ",")

@@ -43,7 +43,7 @@ app/
   sync.py              Sync mit Max-Alter pro Quelle + Datei-Lock
   bridge.py            MQTT-Brücke: Live-Werte der Wärmepumpe, nimmt auf Wunsch Befehle an
   control.py           Befehle der Brücke mit festen Grenzen
-  automation.py        Warmwasser-Automatik der Brücke: Soll nach Solarertrag, Schnellheizen
+  automation.py        Automatiken der Brücke: Warmwasser nach Solarertrag, Räume wärmer bei Solarüberschuss
   metrics.py           Monatsaggregation, abgeleitete Kennzahlen, Spalten- und Chartdefinition
   views.py             Übersicht (/), Prognosen (/prognosen), Energieausweis (/energieausweis) und Sync-Endpoint (/sync)
   forecast.py          Heizkennlinie: Heizwärme und WP-Strom über der Außentemperatur
@@ -164,7 +164,7 @@ Nach Code-Änderungen startet Passenger die App neu, wenn `tmp/restart.txt` im A
 
 | Topic | Inhalt |
 | --- | --- |
-| `vaillant/state` | Werte der letzten erfolgreichen Abfrage: `updated` (UTC), `connected`, `mode` (`STANDBY`, `HEATING`, `DHW`, `COOLING`), `power` in W, `outdoor_temperature`, `water_pressure`, dazu je Eintrag `circuits` (Vorlauf), `hot_water` und `zones` (Räume, mit `override_until`, solange eine Temperatur auf Zeit gilt). `null` = liefert der Regler nicht. Retained |
+| `vaillant/state` | Werte der letzten erfolgreichen Abfrage: `updated` (UTC), `connected`, `mode` (`STANDBY`, `HEATING`, `DHW`, `COOLING`), `power` in W (alle Wärmeerzeuger), `heater_power` in W (Anteil des Heizstabs), `outdoor_temperature`, `water_pressure`, dazu je Eintrag `circuits` (Vorlauf), `hot_water` und `zones` (Räume, mit `override_until`, solange eine Temperatur auf Zeit gilt). `null` = liefert der Regler nicht. Retained |
 | `vaillant/bridge` | `online` (setzt der Broker auf `false`, wenn die Brücke ausfällt) und `error` der letzten Abfrage, `control` mit den Grenzen für Befehle oder `null`, wenn die Steuerung aus ist. Retained |
 
 Mit Docker, neben einem vorhandenen Broker-Container. In der `.env` genügen `VAILLANT_USER`, `VAILLANT_PASSWORD` und `MQTT_HOST` (Name des Broker-Containers):
@@ -191,6 +191,7 @@ Mit `VAILLANT_CONTROL=true` nimmt die Brücke JSON-Befehle auf `vaillant/set` an
 | `hot_water_stop` | | Aufheizen beenden |
 | `hot_water_setpoint` | `temperature` 45–65 °C | Solltemperatur dauerhaft ändern, nur bei ausgeschalteter Automatik |
 | `auto_on`, `auto_off` | | [Warmwasser-Automatik](#warmwasser-automatik) schalten, anfangs aus |
+| `room_auto_on`, `room_auto_off` | | [Raum-Automatik](#raum-automatik) schalten, anfangs aus |
 
 ```bash
 mosquitto_pub -t vaillant/set -m '{"id": 1, "action": "room_override", "temperature": 21.5, "hours": 3}'
@@ -204,7 +205,7 @@ mosquitto_pub -t vaillant/set -m '{"id": 1, "action": "room_override", "temperat
 
 ### Warmwasser-Automatik
 
-Nach jeder Abfrage prüft die Brücke zwei Regeln. Alle Werte stehen als Konstanten oben in `app/automation.py`.
+Nach jeder Abfrage prüft die Brücke zwei Regeln. Alle Werte beider Automatiken stehen als Konstanten oben in `app/automation.py`.
 
 - **Soll nach Solarertrag:** 55 °C bis 10 kWh erwartetem Tagesertrag, 65 °C ab 30 kWh, dazwischen linear. Höchstens das, was die Anlage erlaubt. Ohne aktuelle Prognose (älter als 6 Stunden) gelten 55 °C.
 - **Schnellheizen:** Unter 40 °C wird sofort bis 45 °C geheizt, auch außerhalb der Warmwasser-Zeiten. Dafür steht das Soll so lange auf 45 °C, denn die Anlage heizt beim einmaligen Aufheizen immer bis zum Soll. Innerhalb der Warmwasser-Zeiten heizt der Regler ohnehin. Bricht jemand das Schnellheizen ab, pausiert es 2 Stunden.
@@ -215,7 +216,30 @@ Die Prognose liefert ein anderes Programm, z. B. Node-RED, mindestens alle 6 Stu
 {"kwh": 14.2, "updated": "2026-06-01T08:00:00Z"}
 ```
 
-Den Stand zeigt `vaillant/auto` (retained): `enabled`, `message`, `expected_kwh`, `quick` und `retry_after`. Damit überlebt die Automatik auch einen Neustart, der Broker muss gespeicherte Nachrichten also behalten. Ist die Warmwasserbereitung an der Anlage ausgeschaltet oder im Urlaubsmodus, greift die Automatik nicht ein. Änderungen am Soll in der myVAILLANT-App überschreibt sie bei der nächsten Abfrage.
+Den Stand zeigt `vaillant/auto` (retained): `enabled`, `message`, `quick` und `retry_after`, unter `room` den der Raum-Automatik. Damit überlebt die Automatik auch einen Neustart, der Broker muss gespeicherte Nachrichten also behalten. Ist die Warmwasserbereitung an der Anlage ausgeschaltet oder im Urlaubsmodus, greift die Automatik nicht ein. Änderungen am Soll in der myVAILLANT-App überschreibt sie bei der nächsten Abfrage.
+
+### Raum-Automatik
+
+Speist die PV-Anlage ein, hebt die Brücke die Raumtemperatur stufenweise an und speichert so Überschuss als Wärme im Haus. Weil der Akku vorher lädt, zählt nur, was wirklich ins Netz geht.
+
+| Einspeisung | Anhebung | Bleibt bestehen bis |
+| --- | --- | --- |
+| ab 1000 W | +1 °C | unter 200 W |
+| ab 2000 W | +2 °C | unter 1200 W |
+| ab 3000 W | +3 °C | unter 2200 W |
+
+- Der Abstand zwischen Ein- und Ausschaltwert ist nötig, weil die Wärmepumpe einen Teil des Überschusses selbst verbraucht. Mehr als 25 °C stellt die Brücke nie ein.
+- **Nur im Heizbetrieb:** In den letzten 12 Stunden muss ohne Anhebung geheizt worden sein. Bei Kühlung, Urlaub oder ausgeschalteter Heizung passiert nichts.
+- **Das Zeitprogramm bleibt unverändert.** Die Anhebung ist eine Temperatur auf Zeit (3 Stunden, wird bei Bedarf verlängert). Fällt die Brücke aus, kehrt der Regler von selbst zum Programm zurück.
+- **Von Hand geht vor:** Eine selbst eingestellte Temperatur bleibt unangetastet. Wer die Anhebung beendet, hat bis Mitternacht Ruhe.
+
+Den Überschuss liefert ein anderes Programm auf `vaillant/surplus`, am besten als Mittel über 15 Minuten. Negativ bedeutet Netzbezug, nach 30 Minuten ohne neuen Wert endet die Anhebung:
+
+```json
+{"w": 1850, "updated": "2026-10-01T11:00:00Z"}
+```
+
+Unter `room` in `vaillant/auto` stehen `raised` (Anhebung in °C), `base` (Soll laut Programm), `temperature` (eingestellt) und `until`.
 
 ## Kennzahlen
 

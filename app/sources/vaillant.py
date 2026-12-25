@@ -19,6 +19,7 @@ ENERGY_TYPES = {
     "HEAT_GENERATED": "heat",
     "EARNED_ENVIRONMENT_ENERGY": "env",
 }
+HEATER = "ELECTRIC_AUXILIARY_HEATER"
 MAX_DAYS_PER_REQUEST = 60  # API antwortet sonst mit HTTP 416
 
 MODES = {
@@ -79,11 +80,12 @@ async def _fetch(settings: Settings, start: date, end: date) -> list[Row]:
 
 def live_values(system) -> dict:
     """Current readings of one system. None marks values the controller does not deliver."""
-    powers = [device.current_power for device in system.devices if device.current_power is not None]
+    powers = [(device.device_type, device.current_power) for device in system.devices if device.current_power is not None]
     return {
         "connected": system.connected,  # False: the gateway is offline and the cloud repeats old readings
         "mode": system.energy_manager_state,
-        "power": sum(powers) if powers else None,  # W, all heat generators
+        "power": sum(power for _, power in powers) if powers else None,  # W, all heat generators
+        "heater_power": next((power for kind, power in powers if kind == HEATER), None),  # W, included in power
         "outdoor_temperature": _rounded(system.outdoor_temperature),
         "water_pressure": _rounded(system.water_pressure),
         "circuits": [

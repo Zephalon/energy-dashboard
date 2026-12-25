@@ -1,23 +1,33 @@
-"""Automatic hot water: setpoint by expected solar yield, quick heating when the tank gets cold.
+"""Automatic rules of the bridge: hot water by expected solar yield, warmer rooms with solar surplus.
 
-Decides on the readings of every poll and only costs API requests when something has to change.
+They decide on the readings of every poll and only cost API requests when something has to change.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import math
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
+from typing import Callable
 
 from . import control
 
-# Expected yield of the day in kWh -> setpoint in °C, linear in between
+log = logging.getLogger(__name__)
+
+# Hot water: expected yield of the day in kWh -> setpoint in °C, linear in between
 YIELD = (10, 30)
 SETPOINT = (55, 65)
 COLD, WARM = 40, 45  # °C, a tank below COLD is heated to WARM right away
-FORECAST_MAX_AGE = timedelta(hours=6)
 RETRY_PAUSE = timedelta(hours=2)  # after a quick heating that somebody stopped or that had no effect
+
+# Room: 1 °C more per STEP W fed into the grid. The battery charges first, only the rest is fed in.
+# A step stays until the surplus is HOLD W below its start, because the heat pump itself uses up a part of it.
+STEP, HOLD = 1000, 800
+MAX_RAISE = 3  # °C
+HEATING_MEMORY = timedelta(hours=12)  # the house counts as heated for so long, hot water interrupts the heating
+OVERRIDE_HOURS = 3  # the controller returns to its program by itself, even if the bridge dies
+RENEW_BEFORE = timedelta(minutes=45)
 
 
 def setpoint(kwh: float | None) -> int:
@@ -27,89 +37,136 @@ def setpoint(kwh: float | None) -> int:
     return round(SETPOINT[0] + min(max(share, 0), 1) * (SETPOINT[1] - SETPOINT[0]))
 
 
-class Automation:
-    def __init__(self, timezone: str):
-        self._timezone = ZoneInfo(timezone)
-        self._forecast: tuple[float, datetime] | None = None
-        self._retry_after: datetime | None = None
-        self._quick = False  # own quick heating is running, the setpoint is WARM meanwhile
-        self._message = "Automatik ist aus"
+def room_raise(surplus: float | None, current: int) -> int:
+    """°C to add for a surplus in W while current °C are already added."""
+    if surplus is None:
+        return 0
+    steps = range(1, MAX_RAISE + 1)
+    return max((step for step in steps if surplus >= step * STEP - (HOLD if step <= current else 0)), default=0)
+
+
+class Reading:
+    """Value that another program sends as {key: number, "updated": ISO time}, only valid for a while."""
+
+    def __init__(self, key: str, max_age: timedelta):
+        self._key, self._max_age = key, max_age
+        self._value: tuple[float, datetime] | None = None
+
+    def take(self, payload: bytes) -> None:
+        data = json.loads(payload)
+        value, updated = float(data[self._key]), datetime.fromisoformat(data["updated"])
+        if not math.isfinite(value) or updated.tzinfo is None:
+            raise ValueError("Needs a finite number and a time with offset")
+        self._value = (value, updated)
+
+    def at(self, now: datetime) -> float | None:
+        return self._value[0] if self._value and now - self._value[1] < self._max_age else None
+
+
+class Rule:
+    """An automatic control that can be switched on and off."""
+
+    NAME: str
+    STORED: dict[str, Callable] = {}  # attribute -> function that reads it back, None stays None
+
+    def __init__(self, now: Callable[[], datetime], reading: Reading):
+        self._now, self._reading = now, reading
         self.enabled = False
-        self.actions = {"auto_on": (self._switch_on, {}), "auto_off": (self._switch_off, {})}
+        self.message = "Aus"
 
     def status(self) -> dict:
         """For user interfaces, and everything restore() needs after a restart."""
+        stored = {name: getattr(self, name) for name in self.STORED}
         return {
             "enabled": self.enabled,
-            "message": self._message,
-            "expected_kwh": self._expected(),
-            "quick": self._quick,
-            "retry_after": self._retry_after and self._retry_after.isoformat(),
+            "message": self.message,
+            **{name: value.isoformat() if isinstance(value, datetime) else value for name, value in stored.items()},
         }
 
-    def restore(self, payload: bytes) -> None:
-        saved = json.loads(payload)
-        self.enabled, self._quick = saved["enabled"] is True, saved["quick"] is True
-        self._retry_after = datetime.fromisoformat(saved["retry_after"]) if saved["retry_after"] else None
-
-    def forecast(self, payload: bytes) -> None:
-        """Takes {"kwh": expected yield of today, "updated": ISO time}."""
-        data = json.loads(payload)
-        kwh, updated = float(data["kwh"]), datetime.fromisoformat(data["updated"])
-        if not math.isfinite(kwh) or updated.tzinfo is None:
-            raise ValueError("Forecast needs a finite number and a time with offset")
-        self._forecast = (kwh, updated)
+    def restore(self, saved: dict) -> None:
+        values = {name: read(saved[name]) if saved[name] is not None else None for name, read in self.STORED.items()}
+        self.enabled = saved["enabled"] is True
+        for name, value in values.items():
+            setattr(self, name, value)
 
     async def step(self, api, system) -> bool:
-        """Compares fresh readings with the rules. True if something was changed."""
-        if not self.enabled:
-            return False
-        tank = control.tank(system)
-        if tank.operation_mode_dhw == "OFF" or tank.current_special_function in ("HOLIDAY", "SYSTEM_OFF"):
-            self._message = "Pausiert, Warmwasser ist an der Anlage ausgeschaltet"
-            return False
+        """Compares fresh readings with the rule. True if something was changed."""
+        raise NotImplementedError
 
-        now, temperature, boosting = self._now(), tank.current_dhw_temperature, tank.is_cylinder_boosting
-        cold = temperature is not None and temperature < COLD
-        charging = self._charging(tank, now)  # the controller heats up to the setpoint anyway
-        waiting = self._retry_after is not None and now < self._retry_after
-        start = cold and not (self._quick or charging or boosting or waiting)
-        running = self._quick and boosting and not charging and (temperature is None or temperature < WARM)
+    async def undo(self, api, system) -> str:
+        """Ends what the rule is doing right now, returns what applies from now on."""
+        raise NotImplementedError
 
-        if self._quick and not running:
-            if boosting and not charging:
-                await api.cancel_hot_water_boost(tank)
-            if cold and not charging:
-                self._retry_after = now + RETRY_PAUSE
-            self._quick = False
-        target = min(setpoint(self._expected()), int(tank.max_setpoint))
-        changed = await self._set(api, tank, WARM if start or running else target)
-        if start:  # after the setpoint, a boost always heats up to it
-            await api.boost_domestic_hot_water(tank)
-            self._quick = True
-        self._message = self._describe(target)
-        if cold and not charging and self._retry_after and now < self._retry_after:
-            self._message += f", Schnellheizen wieder ab {self._retry_after.astimezone(self._timezone):%H:%M} Uhr"
-        return changed or start
-
-    async def _switch_on(self, api, system) -> str:
+    async def switch_on(self, api, system) -> str:
         self.enabled = True
         try:
             await self.step(api, system)
         except Exception:
             self.enabled = False
             raise
-        return "Automatik eingeschaltet"
+        return f"{self.NAME} eingeschaltet"
 
-    async def _switch_off(self, api, system) -> str:
+    async def switch_off(self, api, system) -> str:
+        result = await self.undo(api, system)
+        self.enabled, self.message = False, "Aus"
+        return f"{self.NAME} ausgeschaltet, {result}"
+
+
+class HotWater(Rule):
+    NAME = "Warmwasser-Automatik"
+    STORED = {"quick": bool, "retry_after": datetime.fromisoformat}
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.quick = False  # own quick heating is running, the setpoint is WARM meanwhile
+        self.retry_after: datetime | None = None
+
+    async def step(self, api, system) -> bool:
+        if not self.enabled:
+            return False
         tank = control.tank(system)
-        if self._quick:  # do not leave the low setpoint behind
+        if tank.operation_mode_dhw == "OFF" or tank.current_special_function in ("HOLIDAY", "SYSTEM_OFF"):
+            self.message = "Pausiert, Warmwasser ist an der Anlage ausgeschaltet"
+            return False
+
+        now, temperature, boosting = self._now(), tank.current_dhw_temperature, tank.is_cylinder_boosting
+        cold = temperature is not None and temperature < COLD
+        # In its charging time the controller heats up to the setpoint anyway
+        charging = tank.operation_mode_dhw not in ("TIME_CONTROLLED", "AUTO") or _slot(tank.time_program_dhw, now) is not None
+        waiting = self.retry_after is not None and now < self.retry_after
+        start = cold and not (self.quick or charging or boosting or waiting)
+        running = self.quick and boosting and not charging and (temperature is None or temperature < WARM)
+
+        if self.quick and not running:
+            if boosting and not charging:
+                await api.cancel_hot_water_boost(tank)
+            if cold and not charging:
+                self.retry_after, waiting = now + RETRY_PAUSE, True
+            self.quick = False
+        kwh = self._reading.at(now)
+        target = min(setpoint(kwh), int(tank.max_setpoint))
+        changed = await self._set(api, tank, WARM if start or running else target)
+        if start:  # after the setpoint, a boost always heats up to it
+            await api.boost_domestic_hot_water(tank)
+            self.quick = True
+
+        if self.quick:
+            self.message = f"Unter {COLD} °C gefallen, heizt schnell auf {WARM} °C"
+        else:
+            reason = "keine aktuelle Ertragsprognose" if kwh is None else f"{kwh:.0f} kWh Ertrag erwartet"
+            self.message = f"Soll {target} °C, {reason}"
+            if cold and waiting and not charging:
+                self.message += f", Schnellheizen wieder ab {self.retry_after.astimezone(now.tzinfo):%H:%M} Uhr"
+        return changed or start
+
+    async def undo(self, api, system) -> str:
+        tank = control.tank(system)
+        if self.quick:  # do not leave the low setpoint behind
             if tank.is_cylinder_boosting:
                 await api.cancel_hot_water_boost(tank)
             await self._set(api, tank, SETPOINT[0])
-            self._quick = False
-        self.enabled, self._message = False, "Automatik ist aus"
-        return f"Automatik ausgeschaltet, Soll bleibt bei {tank.tapping_setpoint:g} °C"
+            self.quick = False
+        return f"Soll bleibt bei {control.number(tank.tapping_setpoint)} °C"
 
     async def _set(self, api, tank, temperature: int) -> bool:
         if tank.tapping_setpoint == temperature:
@@ -117,24 +174,140 @@ class Automation:
         await api.set_domestic_hot_water_temperature(tank, temperature)
         return True
 
-    def _describe(self, target: int) -> str:
-        if self._quick:
-            return f"Unter {COLD} °C gefallen, heizt schnell auf {WARM} °C"
-        kwh = self._expected()
-        reason = "keine aktuelle Ertragsprognose" if kwh is None else f"{kwh:.0f} kWh Ertrag erwartet"
-        return f"Soll {target} °C, {reason}"
 
-    def _expected(self) -> float | None:
-        if self._forecast and self._now() - self._forecast[1] < FORECAST_MAX_AGE:
-            return self._forecast[0]
+class Room(Rule):
+    """Raises the setpoint with a temporary override, so the program of the controller stays as it is."""
+
+    NAME = "Raum-Automatik"
+    STORED = {
+        "raised": int,
+        "base": float,
+        "temperature": float,
+        "until": datetime.fromisoformat,
+        "heated": datetime.fromisoformat,
+        "paused_until": datetime.fromisoformat,
+    }
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.heated: datetime | None = None  # last time the house was heated without a raise
+        self.paused_until: datetime | None = None
+        self._forget()
+
+    def _forget(self) -> None:
+        self.raised = 0  # °C added at the moment
+        self.base: float | None = None  # setpoint of the program without the raise
+        self.temperature: float | None = None  # tells the own override from one set by hand
+        self.until: datetime | None = None
+
+    async def step(self, api, system) -> bool:
+        zone, now = control.zone(system), self._now()
+        states = [circuit.circuit_state for circuit in system.circuits]
+        if not self.raised and "HEATING" in states:
+            self.heated = now
+        if not self.enabled:
+            return False
+
+        own = self.raised and zone.quick_veto_ongoing and zone.desired_room_temperature_setpoint == self.temperature
+        if self.raised and not own:
+            if not zone.quick_veto_ongoing and now < self.until - timedelta(minutes=5):
+                self._pause(now)
+            self._forget()
+
+        surplus, base = self._reading.at(now), self._program(zone, now)
+        blocked = self._blocked(zone, states, base, now, bool(own))
+        wanted = 0 if blocked else max(0, min(room_raise(surplus, self.raised), int(control.LIMITS["room"]["max"] - base)))
+        changed = False
+        if wanted:
+            if not own or base + wanted != self.temperature or zone.quick_veto_end_date_time - now < RENEW_BEFORE:
+                await api.quick_veto_zone_temperature(zone, base + wanted, OVERRIDE_HOURS)
+                self.until, changed = now + timedelta(hours=OVERRIDE_HOURS), True
+            self.raised, self.base, self.temperature = wanted, base, base + wanted
+        elif own:
+            await api.cancel_quick_veto_zone_temperature(zone)
+            self._forget()
+            changed = True
+
+        if self.raised:
+            self.message = f"{control.number(round(surplus / 1000, 1))} kW Überschuss"
+        else:
+            self.message = blocked or ("Überschuss unbekannt" if surplus is None else "Wartet auf Überschuss")
+        return changed
+
+    async def undo(self, api, system) -> str:
+        zone = control.zone(system)
+        if self.raised and zone.quick_veto_ongoing:
+            await api.cancel_quick_veto_zone_temperature(zone)
+        self._forget()
+        return "es gilt das Programm"
+
+    def taken_over(self, action: str) -> None:
+        """Somebody changed the room temperature by hand."""
+        if action == "room_program" and self.raised:
+            self._pause(self._now())
+        if action in ("room_program", "room_override"):
+            self._forget()
+
+    def _pause(self, now: datetime) -> None:
+        self.paused_until = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def _blocked(self, zone, states: list, base: float | None, now: datetime, own: bool) -> str | None:
+        """Reason why the temperature must not be raised."""
+        if zone.quick_veto_ongoing and not own:
+            return "Pausiert, Temperatur ist von Hand eingestellt"
+        if self.paused_until and now < self.paused_until:
+            return "Heute pausiert, von Hand beendet"
+        if base is None or zone.heating.operation_mode_heating == "OFF" or zone.current_special_function not in ("NONE", "QUICK_VETO"):
+            return "Pausiert, die Heizung ist aus"
+        if "COOLING" in states or not self.heated or now - self.heated > HEATING_MEMORY:
+            return "Pausiert, es wird nicht geheizt"
         return None
 
-    def _charging(self, tank, now: datetime) -> bool:
-        if tank.operation_mode_dhw not in ("TIME_CONTROLLED", "AUTO"):
-            return True  # always on
-        program, minute = tank.time_program_dhw, now.hour * 60 + now.minute
-        slots = getattr(program, program.weekday_names()[now.weekday()])
-        return any(slot.start_time <= minute < slot.end_time for slot in slots)
+    @staticmethod
+    def _program(zone, now: datetime) -> float | None:
+        heating = zone.heating
+        if heating.operation_mode_heating != "TIME_CONTROLLED":
+            return heating.manual_mode_setpoint_heating
+        slot = _slot(heating.time_program_heating, now)
+        return slot.setpoint if slot else heating.set_back_temperature
 
-    def _now(self) -> datetime:
-        return datetime.now(self._timezone)
+
+class Automation:
+    def __init__(self, now: Callable[[], datetime]):
+        self.readings = {"forecast": Reading("kwh", timedelta(hours=6)), "surplus": Reading("w", timedelta(minutes=30))}
+        self.hot_water = HotWater(now, self.readings["forecast"])
+        self.room = Room(now, self.readings["surplus"])
+        self.actions = {
+            "auto_on": (self.hot_water.switch_on, {}),
+            "auto_off": (self.hot_water.switch_off, {}),
+            "room_auto_on": (self.room.switch_on, {}),
+            "room_auto_off": (self.room.switch_off, {}),
+        }
+
+    def status(self) -> dict:
+        return {**self.hot_water.status(), "room": self.room.status()}
+
+    def restore(self, payload: bytes) -> None:
+        saved = json.loads(payload)
+        self.hot_water.restore(saved)
+        if "room" in saved:
+            self.room.restore(saved["room"])
+
+    async def step(self, api, system) -> bool:
+        """Runs all rules, a failure of one does not stop the others. It is tried again after the next poll."""
+        changed = False
+        for rule in (self.hot_water, self.room):
+            try:
+                if await rule.step(api, system):
+                    changed = True
+                    log.info("%s: %s", rule.NAME, rule.message)
+            except Exception as exc:
+                log.warning("%s fehlgeschlagen: %s: %s", rule.NAME, type(exc).__name__, str(exc)[:300])
+        return changed
+
+
+def _slot(program, now: datetime):
+    """The time slot of a weekly program that applies now."""
+    minute = now.hour * 60 + now.minute
+    slots = getattr(program, program.weekday_names()[now.weekday()])
+    return next((slot for slot in slots if slot.start_time <= minute < slot.end_time), None)
