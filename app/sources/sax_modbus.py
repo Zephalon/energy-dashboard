@@ -57,25 +57,44 @@ class ModbusError(RuntimeError):
 
 
 class Battery:
+    """Keeps one connection open. The battery never closes its side, a new one per reading would pile up there."""
+
     def __init__(self, host: str, port: int = 502, extended: bool = False):
         self._address = (host, port)
+        self._sock: socket.socket | None = None
         self._extended = extended
         self._has_answered = False  # unit 100, a single missed answer is no reason to pause then
         self._retry_at = 0.0
 
     def read(self) -> dict:
         """All values the battery offers. Raises OSError or ModbusError if it does not answer."""
-        with socket.create_connection(self._address, timeout=TIMEOUT) as sock:
-            values = _basic(sock)
-            if self._extended and time.monotonic() >= self._retry_at:
-                try:
-                    values |= _sunspec(sock)
-                    self._has_answered = True
-                except (OSError, ModbusError) as exc:
-                    if not self._has_answered:
-                        self._retry_at = time.monotonic() + RETRY_PAUSE
-                    log.info("Erweiterte Modbus-Werte (Einheit %s) nicht verfügbar: %s", SUNSPEC_UNIT, exc)
+        try:
+            self._connect()
+            values = _basic(self._sock)
+        except (OSError, ModbusError):
+            self._disconnect()
+            raise
+        if self._extended and time.monotonic() >= self._retry_at:
+            try:
+                values |= _sunspec(self._sock)
+                self._has_answered = True
+            except (OSError, ModbusError) as exc:
+                self._disconnect()  # a late answer would be taken for the next one
+                if not self._has_answered:
+                    self._retry_at = time.monotonic() + RETRY_PAUSE
+                log.info("Erweiterte Modbus-Werte (Einheit %s) nicht verfügbar: %s", SUNSPEC_UNIT, exc)
         return values
+
+    def _connect(self) -> None:
+        if not self._sock:
+            self._sock = socket.create_connection(self._address, timeout=TIMEOUT)
+            # Close with a reset, also when the process ends: it frees the connection on the other side as well
+            self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+
+    def _disconnect(self) -> None:
+        if self._sock:
+            self._sock.close()
+            self._sock = None
 
 
 def _basic(sock: socket.socket) -> dict:
