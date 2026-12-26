@@ -114,6 +114,10 @@ class Publisher:
         return f"{self._prefix}/{name}"
 
 
+class ReportError(Exception):
+    """The web app did not take a report; the message says what to check."""
+
+
 class MeterReport:
     """Keeps the last meter reading of each solar plant and sends them to the web app."""
 
@@ -135,9 +139,23 @@ class MeterReport:
         """Blocking. None while no plug has sent a reading yet."""
         if not self._readings:
             return None
-        response = requests.post(self._url, json={"meters": self._readings}, headers={plants.TOKEN_HEADER: self._token}, timeout=30)
-        response.raise_for_status()
-        return response.json()
+        try:
+            # a web app without /ingest redirects to its login page, following that would hide the reason
+            response = requests.post(
+                self._url, json={"meters": self._readings}, headers={plants.TOKEN_HEADER: self._token}, timeout=30, allow_redirects=False
+            )
+        except requests.RequestException as exc:
+            raise ReportError(f"Web-App nicht erreichbar ({type(exc).__name__})") from exc
+        if response.is_redirect:
+            raise ReportError("Die Adresse leitet um. INGEST_URL prüfen, oder die Web-App ist zu alt und kennt /ingest noch nicht")
+        if response.status_code == 404:
+            raise ReportError("Abgelehnt (404). INGEST_TOKEN muss in der Web-App gesetzt und hier gleich sein, sonst INGEST_URL prüfen")
+        if not response.ok:
+            raise ReportError(f"Die Web-App antwortet mit Fehler {response.status_code}")
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise ReportError("Unerwartete Antwort, INGEST_URL zeigt vermutlich nicht auf /ingest der Web-App") from exc
 
 
 class Bridge:
@@ -197,12 +215,14 @@ class Bridge:
             try:
                 result = await asyncio.to_thread(report.send)
                 problem = None if result else "noch kein Zählerstand empfangen"
-            except Exception as exc:  # the next report carries the same meter readings, nothing is lost
+            except ReportError as exc:  # the next report carries the same meter readings, nothing is lost
+                problem = str(exc)
+            except Exception as exc:
                 problem = _describe(exc)
             if not problem:
                 log.info("Zählerstände gemeldet: %s", result)
             elif not quiet:
-                log.warning("Zählerstände nicht gemeldet: %s", problem)
+                log.warning("Zählerstände nicht gemeldet: %s. Neuer Versuch alle %d Minuten.", problem, REPORT_RETRY_SECONDS // 60)
             quiet = bool(problem)
             await asyncio.sleep(REPORT_RETRY_SECONDS if problem else REPORT_SECONDS)
 
