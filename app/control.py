@@ -15,7 +15,7 @@ LIMITS = {
     "room": {"min": 16, "max": 25, "step": 0.5},  # °C
     "hours": {"min": 1, "max": 24, "step": 1},
     "hot_water": {"min": 45, "max": 65, "step": 1},  # °C, lower values favour legionella, higher ones scald
-    "minimum": {"min": 35, "max": 47, "step": 1},  # °C, starts the quick heating; from 48 on the plant heats by itself at 55
+    "minimum": {"min": 35, "max": 47, "step": 1},  # °C, starts the quick heating; with a setpoint of 55 the plant does not heat a tank above 48
 }
 
 
@@ -45,7 +45,7 @@ async def _room_program(api, system) -> str:
 
 async def _hot_water_boost(api, system) -> str:
     await api.boost_domestic_hot_water(tank(system))
-    return "Warmwasser wird einmal aufgeheizt"
+    return "Warmwasser wird schnell aufgeheizt"
 
 
 async def _hot_water_stop(api, system) -> str:

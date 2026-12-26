@@ -34,7 +34,7 @@ from . import control, plants
 from .automation import Automation
 from .battery import BatteryFeed
 from .db import utcnow
-from .settings import Settings
+from .settings import MIN_LIVE_MINUTES, Settings
 from .sources import vaillant
 
 log = logging.getLogger(__name__)
@@ -242,13 +242,17 @@ class Bridge:
                     continue
                 settled = True
                 try:
-                    command = await asyncio.wait_for(self._commands.get(), self._interval)
+                    command = await asyncio.wait_for(self._commands.get(), self._wait())
                 except asyncio.TimeoutError:
                     await _renew(api)
                 else:
                     await self._execute(api, homes, command)
                     settled = False
                     await asyncio.sleep(SETTLE_SECONDS)
+
+    def _wait(self) -> float:
+        """Seconds until the next poll."""
+        return min(self._interval, MIN_LIVE_MINUTES * 60) if self._automation.hot_water.hurry else self._interval
 
     async def _pause(self, message: str) -> None:
         pause = min(self._interval * 2**self._failures, MAX_PAUSE)

@@ -230,7 +230,7 @@ Mit `VAILLANT_CONTROL=true` nimmt die Brücke JSON-Befehle auf `vaillant/set` an
 | --- | --- | --- |
 | `room_override` | `temperature` 16–25 °C in 0,5er-Schritten, `hours` 1–24 | Raumtemperatur auf Zeit, danach gilt wieder das Programm |
 | `room_program` | | Sofort zurück zum Programm |
-| `hot_water_boost` | | Warmwasser einmal aufheizen |
+| `hot_water_boost` | | Warmwasser schnell aufheizen, bis zum Soll |
 | `hot_water_stop` | | Aufheizen beenden |
 | `hot_water_setpoint` | `temperature` 45–65 °C | Solltemperatur dauerhaft ändern, nur bei ausgeschalteter Automatik |
 | `auto_on`, `auto_off` | | [Warmwasser-Automatik](#warmwasser-automatik) schalten, anfangs aus |
@@ -252,9 +252,9 @@ mosquitto_pub -t vaillant/set -m '{"id": 1, "action": "room_override", "temperat
 Nach jeder Abfrage prüft die Brücke zwei Regeln. Alle Werte beider Automatiken stehen als Konstanten oben in `app/automation.py`.
 
 - **Soll nach Solarertrag:** 55 °C bis 10 kWh erwartetem Tagesertrag, 65 °C ab 30 kWh, dazwischen linear. Höchstens das, was die Anlage erlaubt. Ohne aktuelle Prognose (älter als 6 Stunden) gelten 55 °C.
-- **Schnellheizen:** Unter der minimalen Temperatur (anfangs 40 °C, Befehl `auto_minimum`) wird sofort auf mindestens 5 °C darüber geheizt, auch außerhalb der Warmwasser-Zeiten. Innerhalb der Warmwasser-Zeiten heizt der Regler ohnehin. Bricht jemand das Schnellheizen ab, pausiert es 2 Stunden.
-- **Soll beim Schnellheizen:** Die Anlage heizt beim einmaligen Aufheizen bis zum Soll, aber erst, wenn der Speicher um die Schalthysterese des Reglers darunter liegt (z. B. 7 K). Die Automatik liest die Hysterese aus und stellt das Soll so lange gerade hoch genug, z. B. auf 46 °C bei 38,5 °C im Speicher. Ist der Speicher nach 45 Minuten nicht wärmer, stellt sie das normale Soll ein und meldet das in `message`.
-- Geprüft wird bei jeder Abfrage, also alle `VAILLANT_LIVE_MINUTES`. Bis zum Schnellheizen kann der Speicher deshalb etwas unter die minimale Temperatur fallen.
+- **Schnell aufheizen:** Unter der minimalen Temperatur (anfangs 40 °C, Befehl `auto_minimum`) wird sofort auf 5 °C darüber geheizt, auch außerhalb der Warmwasser-Zeiten. Innerhalb der Warmwasser-Zeiten heizt der Regler ohnehin. Bricht jemand das Aufheizen ab, pausiert es 2 Stunden.
+- **Ende des Aufheizens:** Das Soll bleibt unverändert, die Anlage würde also bis 55 °C heizen. Die Automatik bricht vorher ab und fragt dafür so lange alle 10 Minuten ab (höchstens 2 Stunden). Der Speicher kann deshalb etwas wärmer werden als 5 °C über dem Minimum. Ein niedrigeres Soll wäre keine Lösung: Die Anlage heizt erst, wenn der Speicher um die Schalthysterese des Reglers (z. B. 7 K) unter dem Soll liegt. Ist der Speicher nach 45 Minuten nicht wärmer, steht das in `message`.
+- Geprüft wird sonst bei jeder Abfrage, also alle `VAILLANT_LIVE_MINUTES`. Bis zum Aufheizen kann der Speicher deshalb etwas unter die minimale Temperatur fallen.
 
 Die Prognose liefert ein anderes Programm, z. B. Node-RED, mindestens alle 6 Stunden auf `vaillant/forecast`:
 
