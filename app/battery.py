@@ -3,7 +3,8 @@
   updated          time of the Modbus reading (UTC), missing while the battery does not answer
   cloud_updated    last report of the battery to the cloud (UTC), missing if the cloud is not used
   sources          {"modbus": [...], "cloud": [...]}, which value came from where
-  house_power      PV + grid + battery
+  pv_power         as measured, without PV_CORRECTION_FACTOR
+  house_power      PV + grid + battery, too low while plants run that the battery does not measure
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ class BatteryFeed:
         cloud = self._cloud.read(complete="pv_power" in local) if self._cloud else {}
         if not local and not cloud:
             raise error
-        return combine(local, cloud, self._settings.pv_correction_factor)
+        return combine(local, cloud)
 
 
 class Cloud:
@@ -77,10 +78,8 @@ class Cloud:
         return sax.live(self._session, self._settings.sax_serial)
 
 
-def combine(local: dict, cloud: dict, pv_factor: float) -> dict:
+def combine(local: dict, cloud: dict) -> dict:
     values = {**cloud, **local}
-    if values.get("pv_power") is not None:
-        values["pv_power"] = round(values["pv_power"] * pv_factor)  # like the dashboard does
     if all(values.get(name) is not None for name in POWERS):
         values["house_power"] = max(0, sum(values[name] for name in POWERS))
     values["sources"] = {

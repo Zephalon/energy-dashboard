@@ -196,8 +196,8 @@ Mit `SAX_MODBUS_HOST` (IP-Adresse des Speichers im Heimnetz) liest die Brücke z
 | `temperature`, `cell_voltage_mv`, `capacity_wh`, `charge_available`, `discharge_available`, `soc_min`, `soc_max`, `grid_frequency`, `grid_power_l1` bis `l3`, `firmware` | erweitert | nein |
 | `cycles` | nein | ja, mit PV per Modbus nur noch stündlich |
 
-- Leistungen in W, positiv = Fluss ins Haus (Netzbezug, Akku entladen). `pv_power` enthält bereits `PV_CORRECTION_FACTOR`.
-- `house_power` ist der Hausverbrauch: PV + Netz + Akku. Ein größeres `SAX_LIVE_MINUTES` macht ihn ungenauer, weil PV dann älter ist als die anderen Werte.
+- Leistungen in W, positiv = Fluss ins Haus (Netzbezug, Akku entladen). `pv_power` ist der Messwert ohne `PV_CORRECTION_FACTOR`.
+- `house_power` ist der Hausverbrauch: PV + Netz + Akku. Ein größeres `SAX_LIVE_MINUTES` macht ihn ungenauer, weil PV dann älter ist als die anderen Werte. Anlagen, die der Speicher nicht misst (etwa Balkonkraftwerke), fehlen in `pv_power` und lassen den Hausverbrauch zu klein erscheinen. Dann ihre Leistung zu `pv_power` addieren und den Hausverbrauch neu berechnen, weil `house_power` nie unter 0 fällt.
 - `updated` ist die Zeit der Modbus-Abfrage, `cloud_updated` die letzte Meldung des Speichers an die Cloud (beide UTC). Fehlt `updated`, antwortet der Speicher nicht per Modbus.
 - Die Brücke hält eine einzige Modbus-Verbindung offen, weil der Speicher beendete Verbindungen auf seiner Seite nicht schließt. Aus demselben Grund `manage.py battery` nicht in einer Schleife aufrufen.
 - „Erweitert“ heißt: Firmware ab Master V61 / Gateway V54 und `SAX_MODBUS_EXTENDED=true`. Updates gibt es beim SAX-Kundendienst. Vorher ausgeschaltet lassen, weil ältere Speicher auf diese Abfrage nicht antworten.
