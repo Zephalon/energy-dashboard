@@ -18,7 +18,10 @@ log = logging.getLogger(__name__)
 # Hot water: expected yield of the day in kWh -> setpoint in °C, linear in between
 YIELD = (10, 30)
 SETPOINT = (55, 65)
-COLD, WARM = 40, 45  # °C, a tank below COLD is heated to WARM right away
+MINIMUM = 40  # °C, a tank below is heated by at least REHEAT °C right away; the user can change it
+REHEAT = 5
+HYSTERESIS = 7  # K the tank has to be below its setpoint before the plant heats, if the controller does not tell
+PROOF = timedelta(minutes=45)  # by then a quick heating has to show in the temperature
 RETRY_PAUSE = timedelta(hours=2)  # after a quick heating that somebody stopped or that had no effect
 
 # Room: 1 °C more per STEP W fed into the grid. The battery charges first, only the rest is fed in.
@@ -84,7 +87,8 @@ class Rule:
         }
 
     def restore(self, saved: dict) -> None:
-        values = {name: read(saved[name]) if saved[name] is not None else None for name, read in self.STORED.items()}
+        # A status of an older version lacks some values, they keep their defaults
+        values = {name: read(saved[name]) if saved[name] is not None else None for name, read in self.STORED.items() if name in saved}
         self.enabled = saved["enabled"] is True
         for name, value in values.items():
             setattr(self, name, value)
@@ -114,11 +118,20 @@ class Rule:
 
 class HotWater(Rule):
     NAME = "Warmwasser-Automatik"
-    STORED = {"quick": bool, "retry_after": datetime.fromisoformat}
+    STORED = {
+        "minimum": int,
+        "quick": bool,
+        "quick_since": datetime.fromisoformat,
+        "quick_from": float,
+        "retry_after": datetime.fromisoformat,
+    }
 
     def __init__(self, *args):
         super().__init__(*args)
-        self.quick = False  # own quick heating is running, the setpoint is WARM meanwhile
+        self.minimum = MINIMUM
+        self.quick = False  # own quick heating is running, with a setpoint of its own
+        self.quick_since: datetime | None = None
+        self.quick_from: float | None = None  # °C at its start
         self.retry_after: datetime | None = None
 
     async def step(self, api, system) -> bool:
@@ -130,12 +143,12 @@ class HotWater(Rule):
             return False
 
         now, temperature, boosting = self._now(), tank.current_dhw_temperature, tank.is_cylinder_boosting
-        cold = temperature is not None and temperature < COLD
+        cold, warm = temperature is not None and temperature < self.minimum, self.minimum + REHEAT
         # In its charging time the controller heats up to the setpoint anyway
         charging = tank.operation_mode_dhw not in ("TIME_CONTROLLED", "AUTO") or _slot(tank.time_program_dhw, now) is not None
         waiting = self.retry_after is not None and now < self.retry_after
         start = cold and not (self.quick or charging or boosting or waiting)
-        running = self.quick and boosting and not charging and (temperature is None or temperature < WARM)
+        running = self.quick and boosting and not charging and (temperature is None or temperature < warm)
 
         if self.quick and not running:
             if boosting and not charging:
@@ -145,13 +158,20 @@ class HotWater(Rule):
             self.quick = False
         kwh = self._reading.at(now)
         target = min(setpoint(kwh), int(tank.max_setpoint))
-        changed = await self._set(api, tank, WARM if start or running else target)
-        if start:  # after the setpoint, a boost always heats up to it
-            await api.boost_domestic_hot_water(tank)
-            self.quick = True
+        proven = temperature is None or self.quick_since is None or temperature > self.quick_from
+        stuck = running and not proven and now - self.quick_since >= PROOF
+        changed = False
+        if start:
+            changed = await self._set(api, tank, min(max(warm, _effective(temperature, system)), target))
+            await api.boost_domestic_hot_water(tank)  # after the setpoint, a boost always heats up to it
+            self.quick, self.quick_since, self.quick_from = True, now, temperature
+        elif stuck or not running:
+            changed = await self._set(api, tank, target)
 
-        if self.quick:
-            self.message = f"Unter {COLD} °C gefallen, heizt schnell auf {WARM} °C"
+        if stuck:
+            self.message = f"Schnellheizen seit {self.quick_since.astimezone(now.tzinfo):%H:%M} Uhr angefordert, die Anlage heizt aber noch nicht"
+        elif self.quick:
+            self.message = f"Unter {self.minimum} °C gefallen, heizt schnell auf mindestens {warm} °C"
         else:
             reason = "keine aktuelle Ertragsprognose" if kwh is None else f"{kwh:.0f} kWh Ertrag erwartet"
             self.message = f"Soll {target} °C, {reason}"
@@ -167,6 +187,16 @@ class HotWater(Rule):
             await self._set(api, tank, SETPOINT[0])
             self.quick = False
         return f"Soll bleibt bei {control.number(tank.tapping_setpoint)} °C"
+
+    async def set_minimum(self, api, system, temperature: float) -> str:
+        before = self.minimum, self.retry_after
+        self.minimum, self.retry_after = int(temperature), None
+        try:
+            await self.step(api, system)
+        except Exception:
+            self.minimum, self.retry_after = before
+            raise
+        return f"Minimale Temperatur: {self.minimum} °C"
 
     async def _set(self, api, tank, temperature: int) -> bool:
         if tank.tapping_setpoint == temperature:
@@ -280,6 +310,7 @@ class Automation:
         self.actions = {
             "auto_on": (self.hot_water.switch_on, {}),
             "auto_off": (self.hot_water.switch_off, {}),
+            "auto_minimum": (self.hot_water.set_minimum, {"temperature": "minimum"}),
             "room_auto_on": (self.room.switch_on, {}),
             "room_auto_off": (self.room.switch_off, {}),
         }
@@ -304,6 +335,12 @@ class Automation:
             except Exception as exc:
                 log.warning("%s fehlgeschlagen: %s: %s", rule.NAME, type(exc).__name__, str(exc)[:300])
         return changed
+
+
+def _effective(temperature: float, system) -> int:
+    """Lowest setpoint that makes the plant heat a tank of this temperature, even a boost respects the hysteresis."""
+    configuration = (getattr(system, "configuration", None) or {}).get("system") or {}
+    return math.floor(temperature + (configuration.get("dhw_hysteresis") or HYSTERESIS)) + 1
 
 
 def _slot(program, now: datetime):

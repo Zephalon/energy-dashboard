@@ -234,6 +234,7 @@ Mit `VAILLANT_CONTROL=true` nimmt die Brücke JSON-Befehle auf `vaillant/set` an
 | `hot_water_stop` | | Aufheizen beenden |
 | `hot_water_setpoint` | `temperature` 45–65 °C | Solltemperatur dauerhaft ändern, nur bei ausgeschalteter Automatik |
 | `auto_on`, `auto_off` | | [Warmwasser-Automatik](#warmwasser-automatik) schalten, anfangs aus |
+| `auto_minimum` | `temperature` 35–47 °C | Minimale Temperatur der Warmwasser-Automatik, anfangs 40 °C |
 | `room_auto_on`, `room_auto_off` | | [Raum-Automatik](#raum-automatik) schalten, anfangs aus |
 
 ```bash
@@ -251,7 +252,9 @@ mosquitto_pub -t vaillant/set -m '{"id": 1, "action": "room_override", "temperat
 Nach jeder Abfrage prüft die Brücke zwei Regeln. Alle Werte beider Automatiken stehen als Konstanten oben in `app/automation.py`.
 
 - **Soll nach Solarertrag:** 55 °C bis 10 kWh erwartetem Tagesertrag, 65 °C ab 30 kWh, dazwischen linear. Höchstens das, was die Anlage erlaubt. Ohne aktuelle Prognose (älter als 6 Stunden) gelten 55 °C.
-- **Schnellheizen:** Unter 40 °C wird sofort bis 45 °C geheizt, auch außerhalb der Warmwasser-Zeiten. Dafür steht das Soll so lange auf 45 °C, denn die Anlage heizt beim einmaligen Aufheizen immer bis zum Soll. Innerhalb der Warmwasser-Zeiten heizt der Regler ohnehin. Bricht jemand das Schnellheizen ab, pausiert es 2 Stunden.
+- **Schnellheizen:** Unter der minimalen Temperatur (anfangs 40 °C, Befehl `auto_minimum`) wird sofort auf mindestens 5 °C darüber geheizt, auch außerhalb der Warmwasser-Zeiten. Innerhalb der Warmwasser-Zeiten heizt der Regler ohnehin. Bricht jemand das Schnellheizen ab, pausiert es 2 Stunden.
+- **Soll beim Schnellheizen:** Die Anlage heizt beim einmaligen Aufheizen bis zum Soll, aber erst, wenn der Speicher um die Schalthysterese des Reglers darunter liegt (z. B. 7 K). Die Automatik liest die Hysterese aus und stellt das Soll so lange gerade hoch genug, z. B. auf 46 °C bei 38,5 °C im Speicher. Ist der Speicher nach 45 Minuten nicht wärmer, stellt sie das normale Soll ein und meldet das in `message`.
+- Geprüft wird bei jeder Abfrage, also alle `VAILLANT_LIVE_MINUTES`. Bis zum Schnellheizen kann der Speicher deshalb etwas unter die minimale Temperatur fallen.
 
 Die Prognose liefert ein anderes Programm, z. B. Node-RED, mindestens alle 6 Stunden auf `vaillant/forecast`:
 
@@ -259,7 +262,7 @@ Die Prognose liefert ein anderes Programm, z. B. Node-RED, mindestens alle 6 Stu
 {"kwh": 14.2, "updated": "2026-06-01T08:00:00Z"}
 ```
 
-Den Stand zeigt `vaillant/auto` (retained): `enabled`, `message`, `quick` und `retry_after`, unter `room` den der Raum-Automatik. Damit überlebt die Automatik auch einen Neustart, der Broker muss gespeicherte Nachrichten also behalten. Ist die Warmwasserbereitung an der Anlage ausgeschaltet oder im Urlaubsmodus, greift die Automatik nicht ein. Änderungen am Soll in der myVAILLANT-App überschreibt sie bei der nächsten Abfrage.
+Den Stand zeigt `vaillant/auto` (retained): `enabled`, `message`, `minimum`, `quick`, `quick_since`, `quick_from` und `retry_after`, unter `room` den der Raum-Automatik. Damit überlebt die Automatik auch einen Neustart, der Broker muss gespeicherte Nachrichten also behalten. Ist die Warmwasserbereitung an der Anlage ausgeschaltet oder im Urlaubsmodus, greift die Automatik nicht ein. Änderungen am Soll in der myVAILLANT-App überschreibt sie bei der nächsten Abfrage.
 
 ### Raum-Automatik
 

@@ -15,6 +15,7 @@ LIMITS = {
     "room": {"min": 16, "max": 25, "step": 0.5},  # °C
     "hours": {"min": 1, "max": 24, "step": 1},
     "hot_water": {"min": 45, "max": 65, "step": 1},  # °C, lower values favour legionella, higher ones scald
+    "minimum": {"min": 35, "max": 47, "step": 1},  # °C, starts the quick heating; from 48 on the plant heats by itself at 55
 }
 
 
