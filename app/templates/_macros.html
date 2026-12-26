@@ -10,11 +10,19 @@
 <h1 class="brand text-lg font-semibold">{{ logo() }}{{ app_title }}</h1>
 {% endmacro %}
 
-{% macro logout() %}
-<form method="post" action="{{ url_for('auth.logout') }}" class="ml-auto md:ml-0">
-  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-  {{ button('Abmelden') }}
-</form>
+{# Icon button that opens a small menu; menu.js closes it on Escape and on a click elsewhere #}
+{% macro profile_menu() %}
+<details class="menu relative ml-auto md:ml-0" data-menu>
+  <summary class="btn flex cursor-pointer items-center rounded-md border border-slate-300 px-3 py-2 text-slate-600 hover:bg-slate-100" aria-label="Profil" title="Profil">
+    <svg class="h-4 w-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+      <circle cx="8" cy="5" r="2.75"/><path d="M2.5 14.5v-1a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4v1"/>
+    </svg>
+  </summary>
+  <form method="post" action="{{ url_for('auth.logout') }}" class="menu-items absolute right-0 z-10 mt-2 rounded-md border border-slate-300 bg-white p-2">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {{ button('Abmelden', extra='w-full whitespace-nowrap') }}
+  </form>
+</details>
 {% endmacro %}
 
 {% set field = 'rounded-md border border-slate-300 bg-white p-2 focus:border-slate-500 focus:outline-none' %}
@@ -72,13 +80,13 @@
 {% set nav = [('views.index', 'Übersicht'), ('views.forecast_page', 'Prognosen'), ('views.certificate_page', 'Energieausweis')] %}
 {% macro site_header(active) %}
 <header class="border-b border-slate-200 bg-white">
-  {# Mobile: brand + logout in row 1, page tabs full width in row 2. md+: one row. #}
+  {# Mobile: brand + profile menu in row 1, page tabs full width in row 2. md+: one row. #}
   <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-3 p-4">
     {{ brand() }}
     <nav class="order-last flex w-full gap-2 md:order-none md:ml-auto md:w-auto" aria-label="Seiten">
       {% for endpoint, label in nav %}{{ button(label, href=url_for(endpoint), current=endpoint == active, extra='flex-1 md:flex-none') }}{% endfor %}
     </nav>
-    {{ logout() }}
+    {{ profile_menu() }}
   </div>
 </header>
 {% endmacro %}

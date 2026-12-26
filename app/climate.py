@@ -163,7 +163,7 @@ def _scale(m: Measure, value: float, normal: float, years: list[tuple[str, float
     if m.relative and normal <= m.min_normal:
         return None, f"Ø {span}: {fmt(normal, m.kind)} {m.unit}, zu wenig für einen Vergleich"
     base = normal if m.relative else 1.0
-    unit, shown, kind, step = ("%", 100, "pct", 0.1) if m.relative else ("K", 1, "dec", 1.0)
+    unit, kind, step = ("%", "pct", 0.1) if m.relative else ("K", "dec", 1.0)
     values = [v for _, v in years]
 
     def dev(v: float) -> float:
@@ -186,7 +186,7 @@ def _scale(m: Measure, value: float, normal: float, years: list[tuple[str, float
         years=tuple((year, v, pos(v)) for year, v in years),
         step=step / (2 * half),
     )
-    return scale, " · ".join(filter(None, (rank, f"Teilstrich\u00a0{fmt(step * shown)}\u00a0{unit}")))
+    return scale, rank
 
 
 def compare(normals: Normals, daily: dict[str, dict[str, float]]) -> list[Deviation]:

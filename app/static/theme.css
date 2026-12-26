@@ -279,6 +279,11 @@ thead th,
 }
 
 .btn:hover { border-color: var(--ob-cyan); }
+/* Dropdown menu: a details element without the disclosure triangle */
+.menu > summary { list-style: none; }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu[open] > summary { border-color: var(--ob-bright); }
+.menu-items { background: var(--ob-panel); border-color: var(--ob-line); }
 .btn:is([aria-current="true"], [aria-pressed="true"]) { border-color: var(--ob-bright); }
 .btn-primary {
   color: var(--ob-bg);
