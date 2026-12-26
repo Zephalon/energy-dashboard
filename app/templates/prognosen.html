@@ -76,7 +76,7 @@
     <p>Gestrichelt bzw. grau: außerhalb der gemessenen Temperaturen, extrapoliert.</p>
     {% if year %}
     <p>Typisches Jahr: Modelle aus den Messtagen im gewählten Zeitraum ({{ span }}), angewendet auf die DWD-Wetterjahre {{ year.span }}. Heizung: Heizkennlinie × DWD-Tagesmittel, Mittel der Jahre. Warmwasser: Tagesmittel der Messtage, gleichmäßig auf die Monate verteilt. Ohne Kühlung.</p>
-    {% if year.pv_model %}<p>PV-Erzeugung: Ertragsfaktor × DWD-Globalstrahlung {{ year.span }}, Mittel der Jahre. Der Faktor (kWh PV je kWh/m², inkl. PV-Korrekturfaktor) wird je Messmonat mit mindestens {{ pv_min_days }} Tagen bestimmt und hängt vom Sonnenstand ab, weil geneigte Module bei tiefer Sonne mehr Licht fangen als die waagerechte Messfläche. Zwischen den Messmonaten interpoliert, außerhalb davon gilt der Faktor des nächstgelegenen Messmonats.</p>{% endif %}
+    {% if year.pv_model %}<p>PV-Erzeugung: Ertragsfaktor × DWD-Globalstrahlung {{ year.span }}, Mittel der Jahre. Der Faktor (kWh PV je kWh/m²) wird je Messmonat mit mindestens {{ pv_min_days }} Tagen bestimmt und hängt vom Sonnenstand ab, weil geneigte Module bei tiefer Sonne mehr Licht fangen als die waagerechte Messfläche. Zwischen den Messmonaten interpoliert, außerhalb davon gilt der Faktor des nächstgelegenen Messmonats.</p>{% endif %}
     {% endif %}
   </footer>
 </main>

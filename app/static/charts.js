@@ -43,7 +43,7 @@
         data: {
           labels,
           datasets: plot.series.map((s) => {
-            const color = token(`--series-${s.key}`);
+            const color = token(`--series-${s.color}`);
             return {
               label: s.label,
               data: s.values.map((v) => (v === null ? null : v * scale)),

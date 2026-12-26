@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS sync_state (
     last_success TEXT,
     last_error TEXT
 );
+CREATE TABLE IF NOT EXISTS meters (
+    metric TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    reading REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS login_failures (
     ip TEXT NOT NULL,
     ts REAL NOT NULL
@@ -66,6 +71,39 @@ class Store:
                 params,
             )
         return len(params)
+
+    def add_readings(self, source: str, day: str, readings: dict[str, float]) -> dict[str, float]:
+        """Meter readings (only ever rising) -> what each added to its metric on that day, returned per metric.
+
+        A first reading only sets the start. A reading below the last one means the meter began again at zero.
+        """
+        added = {}
+        with self._conn() as conn:
+            last = {r["metric"]: r for r in conn.execute("SELECT * FROM meters")}
+            for metric, reading in readings.items():
+                before = last.get(metric)
+                if before and day < before["day"]:
+                    continue
+                added[metric] = 0.0 if not before else reading - before["reading"] if reading >= before["reading"] else reading
+                conn.execute(
+                    """
+                    INSERT INTO meters (metric, day, reading) VALUES (?, ?, ?)
+                    ON CONFLICT (metric) DO UPDATE SET day = excluded.day, reading = excluded.reading
+                    """,
+                    (metric, day, reading),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO daily (day, source, metric, kwh) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (day, source, metric) DO UPDATE SET kwh = kwh + excluded.kwh
+                    """,
+                    (day, source, metric, added[metric]),
+                )
+        return added
+
+    def first_day(self, source: str) -> str | None:
+        with self._conn() as conn:
+            return conn.execute("SELECT MIN(day) FROM daily WHERE source = ?", (source,)).fetchone()[0]
 
     def monthly(self) -> tuple[dict[str, dict[str, float]], dict[str, dict[str, int]]]:
         """Returns ({month: {metric: kwh}}, {month: {source: day_count}})."""

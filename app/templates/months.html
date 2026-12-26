@@ -16,7 +16,8 @@
     </div>
 
     <div class="space-y-2">
-      <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      {# five cards share one row on wide screens instead of leaving one alone in a second row #}
+      <div class="grid gap-4 md:grid-cols-2 {{ 'xl:grid-cols-5' if stats | length == 5 else 'xl:grid-cols-4' }}">
         {% for c in stats %}{{ stat_card(c) }}{% endfor %}
       </div>
       <p class="text-sm text-slate-500">Basis: {{ stats_basis }}</p>
@@ -71,7 +72,7 @@
     <p>Tagesansicht im Verlauf ohne den laufenden Tag.</p>
     {% if weather %}<p>Wetter (DWD): Außentemperatur als Tagesmittel, im Monat gemittelt. Globalstrahlung auf die horizontale Fläche, summiert.</p>{% endif %}
     {% if normals %}<p>Wettervergleich: dieselben Kalendertage der DWD-Jahre {{ normals.span }}, nur Tage mit Messwert im Zeitraum. Skala: Mittel der Jahre in der Mitte, ein Punkt je Jahr auf der Spanne der Jahre. Heizgradtage = Summe von max(0, {{ hdd_base | fmt }} °C − Tagesmittel). Im Verlauf gestrichelt: Mittel der Jahre, in der Tagesansicht über ±{{ smooth_days }} Tage geglättet.</p>{% endif %}
-    {% if pv_factor != 1 %}<p>PV-Erzeugung inkl. Korrekturfaktor × {{ pv_factor | fmt('ratio') }}.</p>{% endif %}
+    {% if plants_from %}<p>PV-Erzeugung und Hausverbrauch enthalten ab {{ plants_from }} auch {{ plant_names | join(', ') }}. Davor zählt nur die Hauptanlage, der Hausverbrauch fällt dort zu niedrig aus.</p>{% endif %}
   </footer>
 </main>
 {% endblock %}

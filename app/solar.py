@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 from statistics import fmean
 
-from .metrics import Stat, StatCard
+from .metrics import Stat, StatCard, pv_total
 
 IRRADIATION_METRIC = "irradiation"  # kWh/m² per day, see sources/dwd.py
 PV_METRIC = "pv"
@@ -60,10 +60,10 @@ class Model:
         return _interpolate(self.anchors, declination(day)) * irradiation
 
 
-def points(daily: dict[str, dict[str, float]], today: str, pv_factor: float) -> list[Point]:
-    """Complete days with PV and irradiation; PV incl. the display correction factor."""
+def points(daily: dict[str, dict[str, float]], today: str) -> list[Point]:
+    """Complete days with PV and irradiation; PV of all plants."""
     return [
-        Point(day, raw[IRRADIATION_METRIC], raw[PV_METRIC] * pv_factor)
+        Point(day, raw[IRRADIATION_METRIC], pv_total(raw))
         for day, raw in sorted(daily.items())
         if day < today and IRRADIATION_METRIC in raw and PV_METRIC in raw
     ]

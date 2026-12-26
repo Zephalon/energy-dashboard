@@ -6,36 +6,43 @@ from zoneinfo import ZoneInfo
 
 from flask import Blueprint, abort, jsonify, render_template, request, url_for
 
-from . import certificate, climate, forecast, metrics, solar, sync
+from . import certificate, climate, forecast, metrics, plants, solar, sync
 from .db import current_store
 from .settings import current_settings
 
 bp = Blueprint("views", __name__)
+LABELS = {**sync.LABELS, plants.SOURCE: plants.LABEL}
 
 
 def _sync_info(settings, store) -> list[dict]:
     tz = ZoneInfo(settings.timezone)
     states = store.states()
+    reported = [plants.SOURCE] * (plants.SOURCE in states)  # sent by the bridge, not fetched
     return [
         {
-            "label": sync.LABELS[source],
+            "label": LABELS[source],
             "success": metrics.format_local(states[source]["last_success"] if source in states else None, tz),
             "error": states[source]["last_error"] if source in states else None,
         }
-        for source in settings.sources
+        for source in [*settings.sources, *reported]
     ]
+
+
+def _require_token(expected: str | None, supplied: str | None) -> None:
+    """Answers like an unknown address, so nobody learns that there is something to guess."""
+    if not expected or not hmac.compare_digest((supplied or "").encode(), expected.encode()):
+        abort(404)
 
 
 @bp.get("/")
 def index():
     settings, store = current_settings(), current_store()
     context = {
-        "pv_factor": settings.pv_correction_factor,
         "groups": metrics.GROUPS,
         "sync_info": _sync_info(settings, store),
         "weather": "dwd" in settings.sources,
     }
-    months = metrics.build_months(*store.monthly(), sync.LABELS, settings.pv_correction_factor)
+    months = metrics.build_months(*store.monthly(), LABELS)
     if not months:
         return render_template("months.html", selection=None, **context)
 
@@ -43,15 +50,16 @@ def index():
     today = sync.local_today(settings)
     default = metrics.default_range(keys, current=today.isoformat()[:7])
     start, end = metrics.resolve_range(keys, request.args.get("from"), request.args.get("to"), default)
-    selection = metrics.select(months, start, end, settings.pv_correction_factor)
+    selection = metrics.select(months, start, end)
+    plant_keys = tuple(sorted(key for key in selection.total if key.startswith(plants.PREFIX)))
     # Daily chart view without the running (incomplete) day
     first, last = metrics.month_days(start, end)
     last = min(last, today - timedelta(days=1))
     measured = store.daily(first.isoformat(), last.isoformat())
-    days = metrics.build_days(measured, first, last, settings.pv_correction_factor)
+    days = metrics.build_days(measured, first, last)
     # Weather normals: the same calendar days of the reference years before the selection
     normals = climate.normals(store.daily("0000", "9999"), start[:4]) if context["weather"] else None
-    stats, stats_basis = metrics.range_stats(selection, settings.house_area_m2, settings.electricity_price)
+    stats, stats_basis = metrics.range_stats(selection, settings.house_area_m2, settings.electricity_price, plant_keys)
     return render_template(
         "months.html",
         selection=selection,
@@ -64,7 +72,7 @@ def index():
         chart=metrics.chart_data(
             selection,
             days,
-            metrics.charts(context["weather"], bool(normals)),
+            metrics.charts(context["weather"], bool(normals), plant_keys),
             climate.chart_rows(normals, measured, first, last) if normals else None,
             normals.titles if normals else None,
         ),
@@ -74,6 +82,8 @@ def index():
         hdd_base=climate.HDD_BASE,
         stats=stats,
         stats_basis=stats_basis,
+        plants_from=metrics.day_label(store.first_day(plants.SOURCE)) if plant_keys else None,
+        plant_names=[plants.label(key) for key in plant_keys],
         **context,
     )
 
@@ -84,7 +94,7 @@ def forecast_page():
     context = {"sync_info": _sync_info(settings, store), "has_location": "dwd" in settings.sources}
     # All months with recorded house data are selectable here, earlier periods may contain the coldest days.
     # Weather-only months (DWD backfill) are skipped, they hold nothing to fit the models to.
-    months = [m for m in metrics.build_months(*store.monthly(), sync.LABELS, display_from="") if m.days.keys() & sync.MEASURED]
+    months = [m for m in metrics.build_months(*store.monthly(), LABELS, display_from="") if m.days.keys() & sync.MEASURED]
     if not months:
         return render_template("prognosen.html", model=None, **context)
 
@@ -117,8 +127,7 @@ def forecast_page():
             cop_chart=forecast.cop_chart_data(points, rows),
         )
     # Typical year: models fitted to the selected range, applied to all DWD weather years
-    pv_factor = settings.pv_correction_factor if "sax" in settings.sources else None
-    year = certificate.typical_year(store.daily("0000", "9999"), complete, pv_factor, measured)
+    year = certificate.typical_year(store.daily("0000", "9999"), complete, "sax" in settings.sources, measured)
     if year:
         context.update(year=year, year_stats=certificate.year_stats(year), year_chart=certificate.year_chart(year))
     return render_template("prognosen.html", **context)
@@ -131,7 +140,7 @@ def certificate_page():
     has_pv = "sax" in settings.sources
     cert = certificate.build(
         store.daily("0000", "9999"), sync.complete_before(settings, store), settings.house_area_m2,
-        settings.pv_correction_factor if has_pv else None, request.args.get("pv"),
+        has_pv, request.args.get("pv"),
     )
     context = {
         "sync_info": _sync_info(settings, store),
@@ -167,13 +176,27 @@ def certificate_page():
     return render_template("energieausweis.html", **context)
 
 
+@bp.post("/ingest")
+def ingest_endpoint():
+    """Meter readings of the solar plants from the bridge, see plants.py."""
+    settings, store = current_settings(), current_store()
+    _require_token(settings.ingest_token, request.headers.get(plants.TOKEN_HEADER))
+    try:
+        readings = plants.parse(request.get_json(silent=True))
+    except ValueError:
+        abort(400)
+    day = sync.local_today(settings).isoformat()
+    store.begin_sync(plants.SOURCE)
+    added = store.add_readings(plants.SOURCE, day, readings)
+    store.finish_sync(plants.SOURCE)
+    return jsonify(day=day, added=added)
+
+
 @bp.get("/sync")
 def sync_endpoint():
     """Für externe Scheduler (z. B. cron-job.org). Optional ?from=YYYY-MM für Backfill."""
     settings = current_settings()
-    supplied = request.headers.get("X-Sync-Token") or request.args.get("token", "")
-    if not settings.sync_token or not hmac.compare_digest(supplied, settings.sync_token):
-        abort(404)
+    _require_token(settings.sync_token, request.headers.get("X-Sync-Token") or request.args.get("token"))
 
     start = None
     if request.args.get("from"):

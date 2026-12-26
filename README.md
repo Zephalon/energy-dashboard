@@ -39,7 +39,8 @@ app/
   __init__.py          App-Factory, Security-Header
   settings.py          Konfiguration aus .env
   auth.py              Login, Logout, CSRF, Login-Sperre
-  db.py                SQLite: daily(day, source, metric, kwh), sync_state, login_failures
+  db.py                SQLite: daily(day, source, metric, kwh), meters, sync_state, login_failures
+  plants.py            Weitere Solaranlagen: Zählerstände der Brücke annehmen
   sync.py              Sync mit Max-Alter pro Quelle + Datei-Lock
   bridge.py            MQTT-Brücke: Live-Werte von Wärmepumpe und Akku, nimmt auf Wunsch Befehle an
   control.py           Befehle der Brücke mit festen Grenzen
@@ -196,13 +197,30 @@ Mit `SAX_MODBUS_HOST` (IP-Adresse des Speichers im Heimnetz) liest die Brücke z
 | `temperature`, `cell_voltage_mv`, `capacity_wh`, `charge_available`, `discharge_available`, `soc_min`, `soc_max`, `grid_frequency`, `grid_power_l1` bis `l3`, `firmware` | erweitert | nein |
 | `cycles` | nein | ja, mit PV per Modbus nur noch stündlich |
 
-- Leistungen in W, positiv = Fluss ins Haus (Netzbezug, Akku entladen). `pv_power` ist der Messwert ohne `PV_CORRECTION_FACTOR`.
+- Leistungen in W, positiv = Fluss ins Haus (Netzbezug, Akku entladen). `pv_power` ist der Messwert des Speichers.
 - `house_power` ist der Hausverbrauch: PV + Netz + Akku. Ein größeres `SAX_LIVE_MINUTES` macht ihn ungenauer, weil PV dann älter ist als die anderen Werte. Anlagen, die der Speicher nicht misst (etwa Balkonkraftwerke), fehlen in `pv_power` und lassen den Hausverbrauch zu klein erscheinen. Dann ihre Leistung zu `pv_power` addieren und den Hausverbrauch neu berechnen, weil `house_power` nie unter 0 fällt.
 - `updated` ist die Zeit der Modbus-Abfrage, `cloud_updated` die letzte Meldung des Speichers an die Cloud (beide UTC). Fehlt `updated`, antwortet der Speicher nicht per Modbus.
 - Die Brücke hält eine einzige Modbus-Verbindung offen, weil der Speicher beendete Verbindungen auf seiner Seite nicht schließt. Aus demselben Grund `manage.py battery` nicht in einer Schleife aufrufen.
 - „Erweitert“ heißt: Firmware ab Master V61 / Gateway V54 und `SAX_MODBUS_EXTENDED=true`. Updates gibt es beim SAX-Kundendienst. Vorher ausgeschaltet lassen, weil ältere Speicher auf diese Abfrage nicht antworten.
 
 Test ohne MQTT und ohne Vaillant-Abfrage: `python manage.py battery`
+
+### Weitere Solaranlagen
+
+Der Speicher misst nur die Anlage, die an ihm hängt. Balkonkraftwerke und andere Anlagen fehlen dann in der PV-Erzeugung, und der Hausverbrauch fällt zu niedrig aus. Hängen sie an Messsteckdosen, die per MQTT einen Zählerstand senden (Feld `energy` in kWh, etwa über Zigbee2MQTT), meldet die Brücke diese Zählerstände stündlich an die Web-App:
+
+| Wo | Einstellung | Bedeutung |
+| --- | --- | --- |
+| Web-App | `INGEST_TOKEN` | Geheimnis für die Meldungen, ohne ist die Adresse `/ingest` geschlossen |
+| Brücke | `INGEST_URL` | Adresse der Web-App, z. B. `https://example.org/ingest`, nur mit `https://` |
+| Brücke | `INGEST_TOKEN` | dasselbe Geheimnis |
+| Brücke | `PLANT_METERS` | `name=topic`, mehrere mit Komma: `balkon=zigbee2mqtt/steckdose_1,garage=zigbee2mqtt/steckdose_2` |
+
+- Die Web-App rechnet aus den Zählerständen den Ertrag je Tag und Anlage (`plant_<name>` der Quelle `plants`). Der Tag ist der, an dem die Meldung ankommt.
+- Die erste Meldung setzt nur den Startwert. Fällt die Brücke aus, landet der Ertrag der Zwischenzeit am Tag der nächsten Meldung, verloren geht nichts.
+- Ein Zählerstand unter dem letzten gilt als Neustart des Zählers bei 0.
+- Namen: Kleinbuchstaben, Ziffern und `_`, höchstens 8 Anlagen.
+- PV-Erzeugung, Hausverbrauch, Autarkie und Eigenverbrauch rechnen ab dem ersten gemeldeten Tag mit der Summe aller Anlagen. Die Übersicht zeigt dann zusätzlich die Erzeugung nach Anlage.
 
 ### Steuern
 
@@ -285,7 +303,7 @@ Unter `room` in `vaillant/auto` stehen `raised` (Anhebung in °C), `base` (Soll 
 
 Die Statistik bezieht sich auf die Monate des gewählten Zeitraums. Ohne `ELECTRICITY_PRICE` bzw. `HOUSE_AREA_M2` entfällt die jeweilige Karte.
 
-PV ist der SAX-Wert × `PV_CORRECTION_FACTOR` (Default 1,2). Der Faktor greift nur in der Anzeige, in SQLite stehen die Rohwerte. Angezeigt werden Monate ab `DISPLAY_FROM` in `app/metrics.py`, den Zeitraum wählt man monatsgenau über Von/Bis (`/?from=2026-05&to=2026-11`). Standard sind die letzten 12 kompletten Monate mit Daten (`DEFAULT_MONTHS`), der laufende Monat lässt sich manuell dazuwählen.
+PV ist der SAX-Wert plus die [weiteren Solaranlagen](#weitere-solaranlagen), sofern welche gemeldet werden. Angezeigt werden Monate ab `DISPLAY_FROM` in `app/metrics.py`, den Zeitraum wählt man monatsgenau über Von/Bis (`/?from=2026-05&to=2026-11`). Standard sind die letzten 12 kompletten Monate mit Daten (`DEFAULT_MONTHS`), der laufende Monat lässt sich manuell dazuwählen.
 
 Die Diagramme lassen sich zwischen Monats- und Tageswerten umschalten. Bei Zeiträumen bis `DAILY_MAX_MONTHS` (3) Monaten sind die Tage vorausgewählt. Die Tagesansicht lässt den laufenden, unvollständigen Tag weg. Tabelle und Kennzahlen bleiben monatsbasiert.
 

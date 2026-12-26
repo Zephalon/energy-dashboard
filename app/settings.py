@@ -31,6 +31,12 @@ def _positive(name: str) -> float | None:
     return number if number is not None and number > 0 else None
 
 
+def _pairs(name: str) -> dict[str, str]:
+    """name=value,name=value -> {value: name}"""
+    pairs = (pair.split("=", 1) for pair in (_env(name) or "").split(",") if "=" in pair)
+    return {value.strip(): key.strip() for key, value in pairs}
+
+
 def _require(**values: str | None) -> None:
     missing = [name for name, value in values.items() if not value]
     if missing:
@@ -42,6 +48,7 @@ class Settings:
     secret_key: str | None
     password_hash: str | None
     sync_token: str | None
+    ingest_token: str | None  # for reports of the bridge, see plants.py
     data_dir: Path
     timezone: str
     cookie_secure: bool
@@ -64,7 +71,6 @@ class Settings:
     sax_modbus_port: int
     sax_modbus_extended: bool  # firmware with SunSpec registers, see sax_modbus.py
     sax_live_minutes: float
-    pv_correction_factor: float
 
     vaillant_user: str | None
     vaillant_password: str | None
@@ -82,6 +88,8 @@ class Settings:
     mqtt_user: str | None
     mqtt_password: str | None
     mqtt_prefix: str
+    ingest_url: str | None  # address of the web app, e.g. https://example.org/ingest
+    plant_meters: dict[str, str]  # MQTT topic of a metering plug -> name of its plant
 
     latitude: float | None
     longitude: float | None
@@ -125,6 +133,7 @@ def load_settings() -> Settings:
         secret_key=_env("SECRET_KEY"),
         password_hash=_env("APP_PASSWORD_HASH"),
         sync_token=_env("SYNC_TOKEN"),
+        ingest_token=_env("INGEST_TOKEN"),
         data_dir=Path(_env("DATA_DIR", str(ROOT / "data"))),
         timezone=_env("TIMEZONE", "Europe/Berlin"),
         cookie_secure=_bool("COOKIE_SECURE", True),
@@ -144,7 +153,6 @@ def load_settings() -> Settings:
         sax_modbus_port=int(_env("SAX_MODBUS_PORT", "502")),
         sax_modbus_extended=_bool("SAX_MODBUS_EXTENDED", False),
         sax_live_minutes=float(_env("SAX_LIVE_MINUTES", "1")),
-        pv_correction_factor=float(_env("PV_CORRECTION_FACTOR", "1.2")),
         vaillant_user=_env("VAILLANT_USER"),
         vaillant_password=_env("VAILLANT_PASSWORD"),
         vaillant_brand=_env("VAILLANT_BRAND", "vaillant"),
@@ -159,6 +167,8 @@ def load_settings() -> Settings:
         mqtt_user=_env("MQTT_USER"),
         mqtt_password=_env("MQTT_PASSWORD"),
         mqtt_prefix=_env("MQTT_PREFIX", "vaillant"),
+        ingest_url=_env("INGEST_URL"),
+        plant_meters=_pairs("PLANT_METERS"),
         latitude=_float("LATITUDE"),
         longitude=_float("LONGITUDE"),
         dwd_max_age_hours=float(_env("DWD_MAX_AGE_HOURS", "12")),

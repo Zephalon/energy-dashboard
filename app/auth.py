@@ -14,7 +14,7 @@ bp = Blueprint("auth", __name__)
 
 MAX_FAILURES = 5
 FAILURE_WINDOW_SECONDS = 15 * 60
-PUBLIC_ENDPOINTS = {"auth.login", "views.sync_endpoint", "static"}
+PUBLIC_ENDPOINTS = {"auth.login", "views.sync_endpoint", "views.ingest_endpoint", "static"}
 
 
 def csrf_token() -> str:

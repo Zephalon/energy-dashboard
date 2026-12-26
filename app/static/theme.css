@@ -46,6 +46,11 @@
   --radius-lg: 0;
 
   --series-pv: #f3f0c4;
+  --series-pv_main: #f3f0c4;
+  --series-plant_1: #6fd3e3;
+  --series-plant_2: #f15a3a;
+  --series-plant_3: #e6f4f5;
+  --series-plant_4: #a9c6cb;
   --series-grid_import: #f15a3a;
   --series-house: #e6f4f5;
   --series-hp_el: #6fd3e3;

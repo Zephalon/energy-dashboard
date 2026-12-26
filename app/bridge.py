@@ -10,6 +10,9 @@ Topics, all JSON:
   <prefix>/forecast  expected solar yield of today for the automation, {"kwh", "updated"}, may be retained
   <prefix>/surplus   power fed into the grid for the automation, {"w", "updated"}, negative while drawing, may be retained
   sax/state        retained, readings of the battery every minute, see battery.py; only with SAX_MODBUS_HOST
+
+With INGEST_URL, INGEST_TOKEN and PLANT_METERS it also listens to the metering plugs of further solar plants and
+reports their meter readings to the web app every hour, see plants.py.
 """
 
 from __future__ import annotations
@@ -22,9 +25,12 @@ from contextlib import suppress
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, Callable
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from . import control
+import requests
+
+from . import control, plants
 from .automation import Automation
 from .battery import BatteryFeed
 from .db import utcnow
@@ -39,6 +45,10 @@ RESTORE_SECONDS = 5  # the stored status of the automation arrives right after c
 MAX_COMMANDS_PER_HOUR = 12  # each one costs about 8 API requests
 BATTERY_TOPIC = "sax/state"
 BATTERY_SECONDS = 60
+REPORT_SECONDS = 3600
+REPORT_RETRY_SECONDS = 600
+REPORT_START_SECONDS = 120  # time for every plug to send a reading after the start
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 def to_json(values: dict, **options) -> str:
@@ -51,11 +61,11 @@ def _describe(exc: Exception) -> str:
 
 class Publisher:
     def __init__(self, settings: Settings, handlers: dict[str, Callable[[bytes, bool], None]], on_connect: Callable[[], None]):
-        """handlers: topic -> function(payload, retained). All callbacks run in the MQTT thread."""
+        """handlers: full topic -> function(payload, retained). All callbacks run in the MQTT thread."""
         import paho.mqtt.client as mqtt
 
         self._prefix = settings.mqtt_prefix
-        self._status = {"online": True, "error": None, "control": control.LIMITS if handlers else None}
+        self._status = {"online": True, "error": None, "control": control.LIMITS if settings.vaillant_control else None}
         self._handlers = handlers
         self._on_connect = on_connect
         self._client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="energy-dashboard-bridge")
@@ -88,12 +98,12 @@ class Publisher:
 
     def _connected(self, client, *_) -> None:
         self.status()  # the will overwrites the status whenever the connection drops
-        for name in self._handlers:
-            client.subscribe(self._topic(name), qos=1)
+        for topic in self._handlers:
+            client.subscribe(topic, qos=1)
         self._on_connect()
 
     def _received(self, _client, _userdata, message) -> None:
-        handler = self._handlers.get(message.topic.removeprefix(self._topic("")))
+        handler = self._handlers.get(message.topic)
         if handler:  # an exception here would end the MQTT thread
             handler(message.payload, message.retain)
 
@@ -102,6 +112,32 @@ class Publisher:
 
     def _topic(self, name: str) -> str:
         return f"{self._prefix}/{name}"
+
+
+class MeterReport:
+    """Keeps the last meter reading of each solar plant and sends them to the web app."""
+
+    def __init__(self, settings: Settings):
+        url = urlsplit(settings.ingest_url)
+        if url.scheme != "https" and url.hostname not in LOCAL_HOSTS:
+            raise RuntimeError("INGEST_URL muss mit https:// beginnen, sonst ist das Token mitlesbar.")
+        self._url, self._token = settings.ingest_url, settings.ingest_token
+        self.topics = settings.plant_meters
+        self._readings: dict[str, float] = {}
+
+    def take(self, topic: str, payload: bytes, _stored: bool) -> None:
+        try:
+            self._readings[self.topics[topic]] = float(json.loads(payload)["energy"])
+        except (ValueError, KeyError, TypeError):
+            pass  # plugs also send messages without a reading
+
+    def send(self) -> dict | None:
+        """Blocking. None while no plug has sent a reading yet."""
+        if not self._readings:
+            return None
+        response = requests.post(self._url, json={"meters": self._readings}, headers={plants.TOKEN_HEADER: self._token}, timeout=30)
+        response.raise_for_status()
+        return response.json()
 
 
 class Bridge:
@@ -117,17 +153,23 @@ class Bridge:
 
     async def run(self) -> None:
         self._loop = asyncio.get_running_loop()
-        handlers = {}
-        if self._settings.vaillant_control:
-            handlers = {"set": self._accept, "auto": self._restore, **{name: partial(self._read, name) for name in self._automation.readings}}
+        settings, handlers = self._settings, {}
+        if settings.vaillant_control:
+            control_handlers = {"set": self._accept, "auto": self._restore, **{name: partial(self._read, name) for name in self._automation.readings}}
+            handlers = {f"{settings.mqtt_prefix}/{name}": handler for name, handler in control_handlers.items()}
+        report = MeterReport(settings) if settings.ingest_url and settings.ingest_token and settings.plant_meters else None
+        if report:
+            handlers |= {topic: partial(report.take, topic) for topic in report.topics}
         self._publisher = Publisher(
-            self._settings,
-            {name: partial(self._loop.call_soon_threadsafe, handler) for name, handler in handlers.items()},
+            settings,
+            {topic: partial(self._loop.call_soon_threadsafe, handler) for topic, handler in handlers.items()},
             on_connect=partial(self._loop.call_soon_threadsafe, self._loop.call_later, RESTORE_SECONDS, self._restored.set),
         )
         if self._settings.sax_modbus_host:
             self._battery = asyncio.create_task(self._watch_battery())  # keeps running while Vaillant is unavailable
-        if handlers:
+        if report:
+            self._report = asyncio.create_task(self._report_meters(report))
+        if settings.vaillant_control:
             with suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._restored.wait(), 2 * RESTORE_SECONDS)
         while True:
@@ -147,6 +189,22 @@ class Bridge:
                     log.warning("Akku nicht lesbar: %s", _describe(exc))
                 failed = True
             await asyncio.sleep(BATTERY_SECONDS)
+
+    async def _report_meters(self, report: MeterReport) -> None:
+        await asyncio.sleep(REPORT_START_SECONDS)
+        quiet = False  # a problem is logged once, not every time
+        while True:
+            try:
+                result = await asyncio.to_thread(report.send)
+                problem = None if result else "noch kein Zählerstand empfangen"
+            except Exception as exc:  # the next report carries the same meter readings, nothing is lost
+                problem = _describe(exc)
+            if not problem:
+                log.info("Zählerstände gemeldet: %s", result)
+            elif not quiet:
+                log.warning("Zählerstände nicht gemeldet: %s", problem)
+            quiet = bool(problem)
+            await asyncio.sleep(REPORT_RETRY_SECONDS if problem else REPORT_SECONDS)
 
     async def _session(self) -> None:
         """Polls and runs commands with one login, until the first error of the API."""

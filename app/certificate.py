@@ -240,9 +240,9 @@ def _measured(days: list[dict[str, float]], mode: str) -> tuple[float, float]:
     return tuple(sum(d.get(f"{energy}_{mode}", 0.0) for d in days) for energy in ("heat", "el"))
 
 
-def _self_use(days: list[dict[str, float]], pv_factor: float) -> SelfUse | None:
+def _self_use(days: list[dict[str, float]]) -> SelfUse | None:
     """days: complete heat pump days; only those with all PV, grid and battery values count."""
-    rows = [v for raw in days if (v := derive(raw, pv_factor))["house"] is not None and v["hp_el_heat"] is not None]
+    rows = [v for raw in days if (v := derive(raw))["house"] is not None and v["hp_el_heat"] is not None]
     balance = sum(min(v["pv"], v["house"]) for v in rows)
     if not balance:
         return None
@@ -256,17 +256,17 @@ def _self_use(days: list[dict[str, float]], pv_factor: float) -> SelfUse | None:
 def typical_year(
     daily: dict[str, dict[str, float]],
     today: str,
-    pv_factor: float | None = None,
+    with_pv: bool = False,
     measured: dict[str, dict[str, float]] | None = None,
 ) -> TypicalYear | None:
     """daily: {day: {metric: value}} of all days, source of the weather years; today (YYYY-MM-DD) and later days are ignored.
-    pv_factor: correction of the measured PV; None skips the PV model.
+    with_pv: False skips the PV model.
     measured: days the models (heating curve, hot water, PV factor) are fitted to; defaults to daily."""
     measured = daily if measured is None else measured
     model = forecast.fit(forecast.points(measured, today))
     if not model:
         return None
-    pv_model = solar.fit(solar.points(measured, today, pv_factor)) if pv_factor is not None else None
+    pv_model = solar.fit(solar.points(measured, today)) if with_pv else None
     weather = [
         WeatherDay(day, raw[forecast.TEMP_METRIC], raw.get(solar.IRRADIATION_METRIC))
         for day, raw in sorted(daily.items())
@@ -277,7 +277,7 @@ def typical_year(
     if not hp_days:
         return None
     dhw_heat, dhw_el = _measured(hp_days, "dhw")
-    self_use = _self_use(hp_days, pv_factor) if pv_model else None
+    self_use = _self_use(hp_days) if pv_model else None
     years = _weather_years(weather, model, pv_model, today[:4], dhw_el / len(hp_days), self_use)
     if not years:
         return None
@@ -301,10 +301,10 @@ def typical_year(
 
 
 def build(
-    daily: dict[str, dict[str, float]], today: str, area: float | None, pv_factor: float | None = None, pv_mode: str | None = None
+    daily: dict[str, dict[str, float]], today: str, area: float | None, with_pv: bool = False, pv_mode: str | None = None
 ) -> Certificate | None:
-    """pv_factor: see typical_year; pv_mode: key of PV_MODES, ignored when the data does not allow it."""
-    year = typical_year(daily, today, pv_factor) if area else None
+    """with_pv: see typical_year; pv_mode: key of PV_MODES, ignored when the data does not allow it."""
+    year = typical_year(daily, today, with_pv) if area else None
     if not year:
         return None
     cert = Certificate(**vars(year), area=area, pv_mode=pv_mode)

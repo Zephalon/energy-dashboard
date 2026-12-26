@@ -6,6 +6,8 @@ from dataclasses import dataclass, field, replace
 from statistics import fmean
 from datetime import date, datetime, timedelta, tzinfo
 
+from . import plants
+
 MONTH_KEY = re.compile(r"\d{4}-(0[1-9]|1[0-2])")  # YYYY-MM
 DEFAULT_MONTHS = 12  # default range: the latest n complete months with data
 DAILY_MAX_MONTHS = 3  # ranges up to n months preselect the daily chart view
@@ -62,6 +64,7 @@ GROUPS = (
     )),
 )
 CHART_COLUMNS = (  # chart-only series, not shown in the table
+    Column("pv_main", "Hauptanlage"),  # PV the battery measures; the other plants get their column from column()
     Column("heat_heating", "Heizen"),
     Column("heat_dhw", "Warmwasser"),
     Column("heat_cooling", "Kühlung"),
@@ -73,6 +76,10 @@ CHART_COLUMNS = (  # chart-only series, not shown in the table
 )
 MEAN_KEYS = ("temp_mean",)  # not summed per month (see db.NON_ENERGY), averaged over the days instead
 COLUMNS = {c.key: c for c in (*(c for g in GROUPS for c in g.columns), *CHART_COLUMNS)}
+def column(key: str) -> Column:
+    return COLUMNS.get(key) or Column(key, plants.label(key))
+
+
 HP_MODES = (("Heizen", "el_heating"), ("Warmwasser", "el_dhw"), ("Kühlung", "el_cooling"))
 KPI_KEYS = ("pv", "house", "hp_el", "cop", "autarky")
 
@@ -143,13 +150,16 @@ CHARTS = (
 )
 
 
-def charts(weather: bool, normals: bool = True) -> tuple[Chart, ...]:
-    """Overview charts; without weather data the context series are dropped, without normals their reference series."""
-    if weather and normals:
-        return CHARTS
+def charts(weather: bool, normals: bool = True, plant_keys: tuple[str, ...] = ()) -> tuple[Chart, ...]:
+    """Overview charts; without weather data the context series are dropped, without normals their reference series.
+
+    plant_keys: metrics of further solar plants, they get a chart of the yield per plant.
+    """
+    energy, *rest = CHARTS
+    by_plant = (Chart("PV-Erzeugung nach Anlage", ("pv_main", *plant_keys), stacked=True),) if plant_keys else ()
     return tuple(
-        replace(c, context=tuple(k for k in c.context if weather and not COLUMNS[k].ref))
-        for c in CHARTS
+        c if weather and normals else replace(c, context=tuple(k for k in c.context if weather and not COLUMNS[k].ref))
+        for c in (energy, *by_plant, *rest)
     )
 
 
@@ -220,10 +230,13 @@ def with_heat_fallback(raw: dict[str, float]) -> dict[str, float]:
     return filled
 
 
-def derive(raw: dict[str, float], pv_factor: float = 1.0) -> dict[str, float | None]:
-    values: dict[str, float | None] = dict(raw)
-    if values.get("pv") is not None:
-        values["pv"] *= pv_factor
+def pv_total(raw: dict[str, float]) -> float | None:
+    """The PV the battery measures plus the plants it does not see."""
+    return raw["pv"] + (_sum_prefix(raw, plants.PREFIX) or 0) if raw.get("pv") is not None else None
+
+
+def derive(raw: dict[str, float]) -> dict[str, float | None]:
+    values: dict[str, float | None] = {**raw, "pv_main": raw.get("pv"), "pv": pv_total(raw)}
     pv, grid_import, grid_export, bat_charge, bat_discharge = (values.get(k) for k in SAX_KEYS)
 
     house = None
@@ -244,7 +257,8 @@ def derive(raw: dict[str, float], pv_factor: float = 1.0) -> dict[str, float | N
         cop=_ratio(hp_heat, hp_el_heat),
         hp_share=_ratio(hp_el, house),
         autarky=1 - import_share if import_share is not None else None,
-        self_use=_ratio(pv - grid_export, pv) if pv is not None and grid_export is not None else None,
+        # without any yield nothing was used either: 0, not a gap in the charts
+        self_use=(_ratio(pv - grid_export, pv) or 0.0) if pv is not None and grid_export is not None else None,
     )
     return values
 
@@ -280,7 +294,6 @@ def build_months(
     totals: dict[str, dict[str, float]],
     coverage: dict[str, dict[str, int]],
     labels: dict[str, str],
-    pv_factor: float = 1.0,
     display_from: str = DISPLAY_FROM,
 ) -> list[Period]:
     """All months from display_from on, newest first."""
@@ -290,7 +303,7 @@ def build_months(
             continue
         raw = with_heat_fallback(totals[key])
         days = coverage.get(key, {})
-        months.append(Period(key, derive(raw, pv_factor), raw, days, _coverage(days, labels)))
+        months.append(Period(key, derive(raw), raw, days, _coverage(days, labels)))
     return months
 
 
@@ -314,14 +327,14 @@ def resolve_range(keys: list[str], start: str | None, end: str | None, default: 
     return (end, start) if start > end else (start, end)
 
 
-def select(months: list[Period], start: str, end: str, pv_factor: float = 1.0) -> Selection:
+def select(months: list[Period], start: str, end: str) -> Selection:
     picked = [m for m in months if start <= m.key <= end]
     raw: dict[str, float] = {}
     days: dict[str, int] = {}
     for m in picked:
         _add(raw, m.raw)
         _add(days, m.days)
-    return Selection(derive(raw, pv_factor), picked, days)
+    return Selection(derive(raw), picked, days)
 
 
 def month_days(start: str, end: str) -> tuple[date, date]:
@@ -335,26 +348,34 @@ Rows = list[dict[str, float | None]]
 Days = list[tuple[str, dict[str, float | None]]]  # (YYYY-MM-DD, values), oldest first
 
 
-def build_days(
-    daily: dict[str, dict[str, float]], first: date, last: date, pv_factor: float = 1.0
-) -> Days:
+def build_days(daily: dict[str, dict[str, float]], first: date, last: date) -> Days:
     """Every calendar day in [first, last], oldest first; days without data stay empty (gaps in charts)."""
     days = []
     day = first
     while day <= last:
         raw = daily.get(day.isoformat())
-        days.append((day.isoformat(), derive(with_heat_fallback(raw), pv_factor) if raw else {}))
+        days.append((day.isoformat(), derive(with_heat_fallback(raw)) if raw else {}))
         day += timedelta(days=1)
     return days
+
+
+PLANT_COLORS = 4  # --series-plant_1.. in theme.css
+
+
+def _color(key: str, keys: tuple[str, ...]) -> str:
+    """Name of the color token: the key itself, further solar plants take turns."""
+    if key in COLUMNS:
+        return key
+    return f"{plants.PREFIX}{[k for k in keys if k not in COLUMNS].index(key) % PLANT_COLORS + 1}"
 
 
 def _plot(keys: tuple[str, ...], rows: Rows, titles: dict[str, str]) -> dict:
     """Kind, unit and series of one chart; all keys share the kind of the first."""
     return {
-        "kind": COLUMNS[keys[0]].kind,
-        "unit": COLUMNS[keys[0]].unit,
+        "kind": column(keys[0]).kind,
+        "unit": column(keys[0]).unit,
         "series": [
-            {"key": k, "label": titles.get(k, COLUMNS[k].title), "ref": COLUMNS[k].ref, "values": [r.get(k) for r in rows]}
+            {"key": k, "label": titles.get(k, column(k).title), "color": _color(k, keys), "ref": column(k).ref, "values": [r.get(k) for r in rows]}
             for k in keys
         ],
     }
@@ -441,8 +462,10 @@ def kpis(total: dict[str, float | None]) -> list[Kpi]:
     ]
 
 
-def range_stats(selection: Selection, area_m2: float | None, price: float | None) -> tuple[list[StatCard], str]:
-    """Averages use days with data, so incomplete months are not diluted."""
+def range_stats(
+    selection: Selection, area_m2: float | None, price: float | None, plant_keys: tuple[str, ...] = ()
+) -> tuple[list[StatCard], str]:
+    """Averages use days with data, so incomplete months are not diluted. plant_keys: see charts()."""
     t = selection.total
     days, hp_days = selection.days.get("sax"), selection.days.get("vaillant")
     month_factor = 365.25 / 12
@@ -455,6 +478,11 @@ def range_stats(selection: Selection, area_m2: float | None, price: float | None
         Stat("ohne Wärmepumpe", per_day("house_without_hp", days), "dec", "kWh"),
         Stat("Wärmepumpe", per_day("hp_el", hp_days), "dec", "kWh"),
     ))]
+    if plant_keys:
+        cards.append(StatCard("PV nach Anlage", tuple(
+            Stat(column(key).label, t.get(key), "kwh", "kWh", _ratio(t.get(key), t.get("pv")))
+            for key in ("pv_main", *plant_keys)
+        ), "Summe im Zeitraum, Anteil an der PV-Erzeugung"))
     hp_el = t.get("hp_el")
     if hp_el:
         cards.append(StatCard("WP-Strom nach Nutzung", tuple(
