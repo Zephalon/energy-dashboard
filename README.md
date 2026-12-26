@@ -29,7 +29,7 @@ Kleine, passwortgeschützte Flask-App für das eigene Zuhause. Sie holt Tageswer
 
 ```
 passenger_wsgi.py      Einstieg für Phusion Passenger (bindet optional packages/ ein)
-manage.py              CLI: sync, backfill, bridge, hash-password
+manage.py              CLI: sync, backfill, bridge, battery, hash-password
 build.sh               Baut ein Upload-Bundle mit Linux-Wheels nach build/
 requirements.txt
 requirements-bridge.txt  Zusätzlich für die MQTT-Brücke
@@ -41,8 +41,9 @@ app/
   auth.py              Login, Logout, CSRF, Login-Sperre
   db.py                SQLite: daily(day, source, metric, kwh), sync_state, login_failures
   sync.py              Sync mit Max-Alter pro Quelle + Datei-Lock
-  bridge.py            MQTT-Brücke: Live-Werte der Wärmepumpe, nimmt auf Wunsch Befehle an
+  bridge.py            MQTT-Brücke: Live-Werte von Wärmepumpe und Akku, nimmt auf Wunsch Befehle an
   control.py           Befehle der Brücke mit festen Grenzen
+  battery.py           Akkuwerte der Brücke: Modbus zuerst, SAX-Cloud füllt Lücken
   automation.py        Automatiken der Brücke: Warmwasser nach Solarertrag, Räume wärmer bei Solarüberschuss
   metrics.py           Monatsaggregation, abgeleitete Kennzahlen, Spalten- und Chartdefinition
   views.py             Übersicht (/), Prognosen (/prognosen), Energieausweis (/energieausweis) und Sync-Endpoint (/sync)
@@ -50,6 +51,7 @@ app/
   climate.py           Wettervergleich: Mittel der DWD-Vergleichsjahre, Abweichung des Zeitraums
   certificate.py       Energieausweis: typisches Jahr, Kennwerte je m², Effizienzklasse
   sources/sax.py       SAX-Power-API
+  sources/sax_modbus.py  SAX-Speicher per Modbus TCP im Heimnetz, nur lesend
   sources/vaillant.py  myVAILLANT über myPyllant
   sources/dwd.py       Tagesmitteltemperatur und Globalstrahlung (DWD) über Bright Sky
   templates/           Jinja + Tailwind (CDN)
@@ -134,6 +136,7 @@ python manage.py hash-password                                  # APP_PASSWORD_H
 python manage.py sync [--source sax|vaillant|dwd] [--force]
 python manage.py backfill --from YYYY-MM [--to YYYY-MM] [--source sax|vaillant|dwd]
 python manage.py bridge [--once]
+python manage.py battery
 python manage.py hash-password
 ```
 
@@ -178,6 +181,27 @@ docker compose up -d
 Das Docker-Netz des Brokers heißt in `compose.yaml` standardmäßig `iotstack_default`, ein anderes setzt `MQTT_NETWORK` in der `.env`. Die `.env` muss dem Benutzer mit der ID 1000 gehören. Ohne Docker: `pip install -r requirements-bridge.txt`, dann `python manage.py bridge`.
 
 **Abruflimit:** Vaillant sperrt Konten bei zu vielen Abfragen vorübergehend, Grenzen sind nicht dokumentiert. Eine Abfrage kostet 5 API-Anfragen, die Anmeldung einmalig weitere. Der Abstand (`VAILLANT_LIVE_MINUTES`) beträgt mindestens 10 Minuten, nach Fehlern verdoppelt er sich bis auf 6 Stunden. Läuft die Web-App mit demselben Konto, dort `VAILLANT_MAX_AGE_HOURS=20` setzen, damit sie nur noch einmal täglich abfragt.
+
+### Akkuwerte (SAX)
+
+Mit `SAX_MODBUS_HOST` (IP-Adresse des Speichers im Heimnetz) liest die Brücke zusätzlich jede Minute den Akku und sendet die Werte retained an `sax/state`. Sie liest nur und schreibt nie in den Speicher.
+
+**Modbus geht immer vor.** Was der Speicher dort nicht liefert, ergänzt die SAX-Cloud, sofern `SAX_EMAIL`, `SAX_PASSWORD` und `SAX_SERIAL` gesetzt sind. `sources` nennt zu jedem Wert die Herkunft.
+
+| Werte | Modbus | Cloud |
+| --- | --- | --- |
+| `soc`, `battery_power`, `grid_power`, `status` | jede Firmware | Ersatz, wenn der Speicher nicht antwortet |
+| `pv_power` | erweitert, mit Smartmeter ADW200 | jede Minute (`SAX_LIVE_MINUTES`) |
+| `errors` (Liste, leer = alles in Ordnung) | erweitert | ja |
+| `temperature`, `cell_voltage_mv`, `capacity_wh`, `charge_available`, `discharge_available`, `soc_min`, `soc_max`, `grid_frequency`, `grid_power_l1` bis `l3`, `firmware` | erweitert | nein |
+| `cycles` | nein | ja, mit PV per Modbus nur noch stündlich |
+
+- Leistungen in W, positiv = Fluss ins Haus (Netzbezug, Akku entladen). `pv_power` enthält bereits `PV_CORRECTION_FACTOR`.
+- `house_power` ist der Hausverbrauch: PV + Netz + Akku. Ein größeres `SAX_LIVE_MINUTES` macht ihn ungenauer, weil PV dann älter ist als die anderen Werte.
+- `updated` ist die Zeit der Modbus-Abfrage, `cloud_updated` die letzte Meldung des Speichers an die Cloud (beide UTC). Fehlt `updated`, antwortet der Speicher nicht per Modbus.
+- „Erweitert“ heißt: Firmware ab Master V61 / Gateway V54 und `SAX_MODBUS_EXTENDED=true`. Updates gibt es beim SAX-Kundendienst. Vorher ausgeschaltet lassen, weil ältere Speicher auf diese Abfrage nicht antworten.
+
+Test ohne MQTT und ohne Vaillant-Abfrage: `python manage.py battery`
 
 ### Steuern
 

@@ -1,4 +1,4 @@
-"""MQTT bridge: publishes live values of the heat pump and, if enabled, accepts a few commands.
+"""MQTT bridge: publishes live values of the heat pump and the battery and, if enabled, accepts a few commands.
 
 Topics, all JSON:
   <prefix>/state   retained, readings of the last successful poll, "updated" is its time (UTC)
@@ -9,6 +9,7 @@ Topics, all JSON:
   <prefix>/auto    retained, status of the automatic rules, see automation.py; also its memory across restarts
   <prefix>/forecast  expected solar yield of today for the automation, {"kwh", "updated"}, may be retained
   <prefix>/surplus   power fed into the grid for the automation, {"w", "updated"}, negative while drawing, may be retained
+  sax/state        retained, readings of the battery every minute, see battery.py; only with SAX_MODBUS_HOST
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from zoneinfo import ZoneInfo
 
 from . import control
 from .automation import Automation
+from .battery import BatteryFeed
 from .db import utcnow
 from .settings import Settings
 from .sources import vaillant
@@ -35,6 +37,8 @@ MAX_PAUSE = 6 * 3600  # seconds between two attempts while the API keeps failing
 SETTLE_SECONDS = 10  # the cloud returns old values right after a change
 RESTORE_SECONDS = 5  # the stored status of the automation arrives right after connecting, if there is one
 MAX_COMMANDS_PER_HOUR = 12  # each one costs about 8 API requests
+BATTERY_TOPIC = "sax/state"
+BATTERY_SECONDS = 60
 
 
 def to_json(values: dict, **options) -> str:
@@ -79,6 +83,9 @@ class Publisher:
     def automation(self, status: dict) -> None:
         self._publish("auto", status)
 
+    def battery(self, values: dict) -> None:
+        self._client.publish(BATTERY_TOPIC, to_json(values), qos=1, retain=True)
+
     def _connected(self, client, *_) -> None:
         self.status()  # the will overwrites the status whenever the connection drops
         for name in self._handlers:
@@ -118,6 +125,8 @@ class Bridge:
             {name: partial(self._loop.call_soon_threadsafe, handler) for name, handler in handlers.items()},
             on_connect=partial(self._loop.call_soon_threadsafe, self._loop.call_later, RESTORE_SECONDS, self._restored.set),
         )
+        if self._settings.sax_modbus_host:
+            self._battery = asyncio.create_task(self._watch_battery())  # keeps running while Vaillant is unavailable
         if handlers:
             with suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._restored.wait(), 2 * RESTORE_SECONDS)
@@ -126,6 +135,18 @@ class Bridge:
                 await self._session()
             except Exception as exc:  # unofficial API, anything can break
                 await self._pause(_describe(exc))
+
+    async def _watch_battery(self) -> None:
+        feed, failed = BatteryFeed(self._settings), False
+        while True:
+            try:
+                self._publisher.battery(await asyncio.to_thread(feed.read))
+                failed = False
+            except Exception as exc:  # consumers notice it by the age of "updated"
+                if not failed:
+                    log.warning("Akku nicht lesbar: %s", _describe(exc))
+                failed = True
+            await asyncio.sleep(BATTERY_SECONDS)
 
     async def _session(self) -> None:
         """Polls and runs commands with one login, until the first error of the API."""

@@ -4,7 +4,7 @@ import sqlite3
 import time
 from collections import defaultdict
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, Iterator
 
@@ -34,8 +34,8 @@ Row = tuple[str, str, float]  # (day, metric, kwh); non-energy metrics (temp_*) 
 NON_ENERGY = "temp_%"  # LIKE pattern for metrics that must not be summed as energy
 
 
-def utcnow() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+def utcnow(seconds_ago: float = 0) -> str:
+    return (datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)).isoformat(timespec="seconds")
 
 
 class Store:

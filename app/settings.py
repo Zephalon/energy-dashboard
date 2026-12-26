@@ -60,6 +60,10 @@ class Settings:
     sax_password: str | None
     sax_serial: str | None
     sax_max_age_hours: float
+    sax_modbus_host: str | None  # battery in the home network, only for the bridge
+    sax_modbus_port: int
+    sax_modbus_extended: bool  # firmware with SunSpec registers, see sax_modbus.py
+    sax_live_minutes: float
     pv_correction_factor: float
 
     vaillant_user: str | None
@@ -99,6 +103,9 @@ class Settings:
             enabled.append("dwd")
         return enabled
 
+    def require_battery(self) -> None:
+        _require(SAX_MODBUS_HOST=self.sax_modbus_host)
+
     def require_web(self) -> None:
         _require(SECRET_KEY=self.secret_key, APP_PASSWORD_HASH=self.password_hash)
 
@@ -133,6 +140,10 @@ def load_settings() -> Settings:
         sax_password=_env("SAX_PASSWORD"),
         sax_serial=_env("SAX_SERIAL"),
         sax_max_age_hours=float(_env("SAX_MAX_AGE_HOURS", "1")),
+        sax_modbus_host=_env("SAX_MODBUS_HOST"),
+        sax_modbus_port=int(_env("SAX_MODBUS_PORT", "502")),
+        sax_modbus_extended=_bool("SAX_MODBUS_EXTENDED", False),
+        sax_live_minutes=float(_env("SAX_LIVE_MINUTES", "1")),
         pv_correction_factor=float(_env("PV_CORRECTION_FACTOR", "1.2")),
         vaillant_user=_env("VAILLANT_USER"),
         vaillant_password=_env("VAILLANT_PASSWORD"),
