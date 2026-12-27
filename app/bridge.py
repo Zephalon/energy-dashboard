@@ -35,6 +35,7 @@ from .automation import Automation
 from .battery import BatteryFeed
 from .db import utcnow
 from .settings import MIN_LIVE_MINUTES, Settings
+from .errors import describe
 from .sources import vaillant
 
 log = logging.getLogger(__name__)
@@ -53,10 +54,6 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 def to_json(values: dict, **options) -> str:
     return json.dumps(values, ensure_ascii=False, **options)
-
-
-def _describe(exc: Exception) -> str:
-    return f"{type(exc).__name__}: {exc}"[:300]
 
 
 class Publisher:
@@ -194,7 +191,7 @@ class Bridge:
             try:
                 await self._session()
             except Exception as exc:  # unofficial API, anything can break
-                await self._pause(_describe(exc))
+                await self._pause(describe(exc))
 
     async def _watch_battery(self) -> None:
         feed, failed = BatteryFeed(self._settings), False
@@ -204,7 +201,7 @@ class Bridge:
                 failed = False
             except Exception as exc:  # consumers notice it by the age of "updated"
                 if not failed:
-                    log.warning("Akku nicht lesbar: %s", _describe(exc))
+                    log.warning("Akku nicht lesbar: %s", describe(exc))
                 failed = True
             await asyncio.sleep(BATTERY_SECONDS)
 
@@ -218,7 +215,7 @@ class Bridge:
             except ReportError as exc:  # the next report carries the same meter readings, nothing is lost
                 problem = str(exc)
             except Exception as exc:
-                problem = _describe(exc)
+                problem = describe(exc)
             if not problem:
                 log.info("Zählerstände gemeldet: %s", result)
             elif not quiet:
@@ -321,7 +318,7 @@ class Bridge:
         except control.CommandError as exc:
             self._publisher.result(command.id, False, str(exc))
         except Exception as exc:
-            log.warning("Befehl fehlgeschlagen: %s", _describe(exc))
+            log.warning("Befehl fehlgeschlagen: %s", describe(exc))
             self._publisher.result(command.id, False, "Vaillant hat den Befehl nicht angenommen.")
         else:
             self._automation.room.taken_over(command.action)

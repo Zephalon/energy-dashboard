@@ -5,3 +5,11 @@
   document.addEventListener("click", (event) => close(event.target.closest("details[data-menu]")));
   document.addEventListener("keydown", (event) => event.key === "Escape" && close());
 })();
+
+// Forms with [data-busy] show that text on their button while the request runs and cannot be sent twice.
+document.addEventListener("submit", ({ target }) => {
+  if (!target.dataset.busy) return;
+  const button = target.querySelector("button");
+  button.textContent = target.dataset.busy;
+  button.disabled = true;
+});

@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta, tzinfo
-from typing import Iterator
+from typing import AsyncIterator, Iterator
 from zoneinfo import ZoneInfo
 
 from ..db import Row
+from ..errors import SourceError
 from ..settings import Settings
 
 ENERGY_TYPES = {
@@ -29,16 +31,39 @@ MODES = {
 }
 
 
-def connect(settings: Settings):
-    """Logged-in API session, use with `async with`."""
+@asynccontextmanager
+async def connect(settings: Settings) -> AsyncIterator:
+    """Logged-in API session. Rejected logins and requests leave it as SourceError with a readable message."""
+    from aiohttp import ClientResponseError
     from myPyllant.api import MyPyllantAPI
+    from myPyllant.http_client import AuthenticationFailed
 
-    return MyPyllantAPI(
-        settings.vaillant_user,
-        settings.vaillant_password,
-        settings.vaillant_brand,
-        settings.vaillant_country,
-    )
+    try:
+        async with MyPyllantAPI(
+            settings.vaillant_user,
+            settings.vaillant_password,
+            settings.vaillant_brand,
+            settings.vaillant_country,
+        ) as api:
+            yield api
+    except AuthenticationFailed as exc:
+        raise SourceError(_login_problem(exc)) from exc
+    except ClientResponseError as exc:
+        # myPyllant appends the response body, which can be a whole HTML page
+        message = exc.message.partition(", response was:")[0] if "<html" in exc.message.lower() else exc.message
+        raise SourceError(f"Vaillant antwortet mit HTTP {exc.status}: {message}") from exc
+
+
+def _login_problem(exc) -> str:
+    """exc: myPyllant's AuthenticationFailed"""
+    from myPyllant.http_client import AuthenticationFailedReason as Reason
+
+    if exc.reason in (Reason.ERROR_PAGE, Reason.NO_LOGIN_FORM):
+        # During outages the page blames the password even if it is right, so its text is not passed on
+        return "Vaillant-Login derzeit gestört, neuer Versuch beim nächsten Abruf"
+    if exc.reason == Reason.INVALID_CREDENTIALS:
+        return "Vaillant lehnt E-Mail-Adresse oder Passwort ab"
+    return f"Vaillant-Login fehlgeschlagen: {exc.detail or exc}"
 
 
 def fetch(settings: Settings, start: date, end: date) -> list[Row]:

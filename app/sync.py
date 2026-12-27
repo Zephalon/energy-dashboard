@@ -9,12 +9,15 @@ from typing import Callable, Iterator
 from zoneinfo import ZoneInfo
 
 from .db import Row, Store
+from .errors import describe
 from .settings import Settings
 from .sources import dwd, sax, vaillant
 
 log = logging.getLogger(__name__)
 
 Fetcher = Callable[[Settings, date, date], list[Row]]
+
+MANUAL_MAX_AGE = timedelta(hours=1)  # keeps repeated clicks from hitting the rate limits of the APIs
 
 
 
@@ -84,8 +87,10 @@ def run(
     start: date | None = None,
     end: date | None = None,
     force: bool = False,
+    max_age: timedelta | None = None,
 ) -> dict[str, str]:
-    """Syncs due sources. An explicit start (backfill) always counts as forced."""
+    """Syncs due sources. An explicit start (backfill) always counts as forced.
+    max_age shortens a longer configured maximum age."""
     results: dict[str, str] = {}
     with _lock(settings.data_dir / "sync.lock") as acquired:
         if not acquired:
@@ -97,9 +102,9 @@ def run(
                 results[source] = "not configured"
                 continue
             config = SOURCES[source]
-            if not (force or start) and not _is_due(
-                states.get(source), timedelta(hours=config.max_age_hours(settings))
-            ):
+            configured = timedelta(hours=config.max_age_hours(settings))
+            due = _is_due(states.get(source), min(configured, max_age or configured))
+            if not (force or start or due):
                 results[source] = "fresh"
                 continue
             store.begin_sync(source)
@@ -107,7 +112,7 @@ def run(
                 rows = config.fetch(settings, start or end - timedelta(days=config.days_back(settings)), end)
                 count = store.upsert(source, rows)
             except Exception as exc:  # APIs sind inoffiziell, alles kann brechen
-                message = f"{type(exc).__name__}: {exc}"[:300]
+                message = describe(exc)
                 log.warning("Sync %s fehlgeschlagen: %s", source, message)
                 store.finish_sync(source, error=message)
                 results[source] = f"error: {message}"

@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import hmac
 from datetime import date, timedelta
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from flask import Blueprint, abort, jsonify, render_template, request, url_for
+from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 
-from . import certificate, climate, forecast, metrics, plants, solar, sync
+from . import auth, certificate, climate, forecast, metrics, plants, solar, sync
 from .db import current_store
 from .settings import current_settings
 
@@ -190,6 +191,33 @@ def ingest_endpoint():
     added = store.add_readings(plants.SOURCE, day, readings)
     store.finish_sync(plants.SOURCE)
     return jsonify(day=day, added=added)
+
+
+def _sync_messages(results: dict[str, str]) -> list[tuple[str, str]]:
+    """(category, text) pairs that sum up the results of sync.run."""
+    if results.get("status") == "busy":
+        return [("info", "Es läuft bereits eine Synchronisation.")]
+    outcomes = (
+        ("ok", "info", "Aktualisiert: {}."),
+        ("fresh", "info", "Übersprungen, da in der letzten Stunde schon abgefragt: {}."),
+        ("error", "error", "Fehlgeschlagen: {}. Details am Ende der Seite."),
+    )
+    messages = []
+    for prefix, category, text in outcomes:
+        labels = [LABELS[source] for source, result in results.items() if result.startswith(prefix)]
+        if labels:
+            messages.append((category, text.format(", ".join(labels))))
+    return messages
+
+
+@bp.post("/sync")
+def manual_sync():
+    """Button in the profile menu; needs the login instead of the token."""
+    auth.check_csrf()
+    for category, text in _sync_messages(sync.run(current_settings(), current_store(), max_age=sync.MANUAL_MAX_AGE)):
+        flash(text, category)
+    same_site = urlsplit(request.referrer or "").netloc == request.host
+    return redirect(request.referrer if same_site else url_for("views.index"), 303)
 
 
 @bp.get("/sync")

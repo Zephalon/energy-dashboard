@@ -39,6 +39,7 @@ app/
   __init__.py          App-Factory, Security-Header
   settings.py          Konfiguration aus .env
   auth.py              Login, Logout, CSRF, Login-Sperre
+  errors.py            Lesbare Fehlertexte der Quellen
   db.py                SQLite: daily(day, source, metric, kwh), meters, sync_state, login_failures
   plants.py            Weitere Solaranlagen: Zählerstände der Brücke annehmen
   sync.py              Sync mit Max-Alter pro Quelle + Datei-Lock
@@ -143,7 +144,8 @@ python manage.py hash-password
 
 ## Aktualisierung ohne Cron
 
-- Seitenaufrufe synchronisieren nie, aktualisiert wird nur über `/sync` (oder `manage.py sync`).
+- Seitenaufrufe synchronisieren nie, aktualisiert wird nur über `/sync`, `manage.py sync` oder „Jetzt synchronisieren“ im Profilmenü.
+- Der Menüpunkt fragt auch Quellen ab, deren Max-Alter noch nicht erreicht ist, aber jede höchstens einmal pro Stunde (`MANUAL_MAX_AGE` in `sync.py`). Das schützt vor den Abruflimits der Anbieter.
 - Ein externer Scheduler (z. B. [cron-job.org](https://cron-job.org)) ruft regelmäßig `GET /sync?token=<SYNC_TOKEN>` auf, alternativ mit Header `X-Sync-Token`.
 - Jede Quelle wird höchstens einmal pro Stunde abgefragt (`SAX_MAX_AGE_HOURS`, `VAILLANT_MAX_AGE_HOURS`). Das Max-Alter zählt ab dem letzten Versuch, auch Fehlschläge hämmern also nicht.
 - Backfill per HTTP: `/sync?token=…&from=2025-01&source=sax`. Für Vaillant lieber per CLI, da es wegen der Pausen zwischen den Blöcken lange dauert.
