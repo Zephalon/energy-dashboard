@@ -65,6 +65,9 @@ def create_app(settings: Settings | None = None) -> Flask:
     app.before_request(auth.require_login)
     app.after_request(_security_headers)
     app.jinja_env.globals["csrf_token"] = auth.csrf_token
+    app.jinja_env.globals["share_count"] = auth.share_count
+    app.jinja_env.globals["share_days"] = auth.SHARE_DAYS
+    app.jinja_env.globals["count_label"] = metrics.count_label
     app.jinja_env.globals["app_title"] = settings.app_title
     app.jinja_env.globals["rating_labels"] = metrics.RATING_LABELS
     app.jinja_env.filters["fmt"] = metrics.fmt

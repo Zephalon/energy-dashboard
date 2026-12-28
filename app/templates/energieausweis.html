@@ -1,8 +1,7 @@
 {% extends "base.html" %}
-{% from "_macros.html" import card, energy_scale, facts, house, link_group, page_main, section_title, site_header, stat_card, sync_footer, table_card %}
+{% from "_macros.html" import card, energy_class, energy_unit as unit, facts, house, link_group, page_main, section_title, site_header, stat_card, sync_footer, table_card %}
 {% block title %}Energieausweis · Energie{% endblock %}
 
-{% set unit = 'kWh/(m²·a)' %}
 {% set num = 'p-2 text-right tabular-nums whitespace-nowrap' %}
 
 {# u: certificate.Usage; one line of the consumption table #}
@@ -21,7 +20,6 @@
 
 <main class="{{ page_main }}" data-live>
   {% if cert %}
-  {% set rated = cert.bands | selectattr('current') | first %}
   <section class="space-y-4">
     {{ section_title('Energieausweis für Wohngebäude', 'fiktiv · modelliert') }}
     <p class="text-sm text-slate-500">
@@ -42,13 +40,7 @@
     </div>
 
     {% call card() %}
-    <div class="grid items-center gap-x-8 gap-y-4 md:grid-cols-[auto_1fr]">
-      <div class="eclass" style="--t: {{ rated.tone | round(3) }}">
-        <p class="panel-title text-sm text-slate-500">Effizienzklasse</p>
-        <p class="eclass-value">{{ cert.rating }}</p>
-      </div>
-      {{ energy_scale(cert.bands, cert.markers, unit) }}
-    </div>
+    {{ energy_class(cert) }}
     <p class="mt-4 flex flex-wrap items-baseline justify-between gap-x-4 border-t border-slate-200 pt-3">
       <span class="panel-title text-sm text-slate-500">Endenergieverbrauch dieses Gebäudes{{ ' nach PV-Anrechnung' if cert.pv_mode }}</span>
       <span class="text-xl font-semibold tabular-nums">{{ cert.final | fmt('dec') }} <span class="text-sm font-normal text-slate-500">{{ unit }}</span></span>

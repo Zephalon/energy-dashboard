@@ -20,6 +20,9 @@
   </summary>
   <div class="menu-items absolute right-0 z-10 mt-2 space-y-2 rounded-md border border-slate-300 bg-white p-2">
     {{ menu_action('views.manual_sync', 'Jetzt synchronisieren', busy='Synchronisiere …') }}
+    {{ menu_action('auth.create_share', 'Kurzreport teilen') }}
+    {% set shares = share_count() %}
+    {% if shares %}{{ menu_action('auth.revoke_shares', count_label(shares, 'Freigabe', 'Freigaben') ~ ' beenden') }}{% endif %}
     {{ menu_action('auth.logout', 'Abmelden') }}
   </div>
 </details>
@@ -33,13 +36,28 @@
 </form>
 {% endmacro %}
 
+{# Link to the shared report right after it was created; menu.js copies it #}
+{% macro share_link(url) %}
+<div class="space-y-2" data-copy>
+  {% call labeled('Link zum Kurzreport, %d Tage gültig' % share_days) %}
+    <input type="text" readonly value="{{ url }}" class="mt-1 block w-full {{ field }}">
+  {% endcall %}
+  <div class="flex flex-wrap items-center gap-3">
+    {{ button('Link kopieren', primary=True, attrs={'type': 'button'}) }}
+    <p class="text-slate-500">Zeigt ohne Login nur Basis-Werte der letzten 30 Tage und die Effizienzklasse. Der Link erscheint nur dieses eine Mal, beenden lässt er sich im Profil-Menü.</p>
+  </div>
+</div>
+{% endmacro %}
+
 {# Messages of the last action, shown once #}
 {% macro flash_messages() %}
 {% set messages = get_flashed_messages(with_categories=true) %}
 {% if messages %}
 <div class="mx-auto max-w-7xl px-4 pt-4" role="status">
   {% call card('space-y-1 text-sm') %}
-  {% for category, text in messages %}<p class="{{ 'text-red-600' if category == 'error' else 'text-slate-600' }}">{{ text }}</p>{% endfor %}
+  {% for category, text in messages %}
+  {% if category == 'share' %}{{ share_link(text) }}{% else %}<p class="{{ 'text-red-600' if category == 'error' else 'text-slate-600' }}">{{ text }}</p>{% endif %}
+  {% endfor %}
   {% endcall %}
 </div>
 {% endif %}
@@ -108,6 +126,16 @@
   </div>
 </header>
 {{ flash_messages() }}
+{% endmacro %}
+
+{# Header of the shared report: no navigation, no menu #}
+{% macro shared_header(until) %}
+<header class="border-b border-slate-200 bg-white">
+  <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 p-4">
+    {{ brand() }}
+    <p class="text-sm text-slate-500">Kurzreport, verfügbar bis {{ until }}</p>
+  </div>
+</header>
 {% endmacro %}
 
 {# Section heading; the secondary text (e.g. the period) moves below the title on small screens #}
@@ -200,11 +228,19 @@
 {% if unit and value is not none %}<span class="text-sm font-normal text-slate-500">{{ unit }}</span>{% endif %}
 {% endmacro %}
 
+{# Large value with a title; the caller adds what belongs below it #}
+{% macro value_card(title, value, kind, unit) %}
+{% set body = caller() %}
+{% call card() %}
+  <p class="panel-title text-sm text-slate-500">{{ title }}</p>
+  <p class="kpi-value mt-1 text-2xl font-semibold tabular-nums">{{ amount(value, kind, unit) }}</p>
+  {{ body }}
+{% endcall %}
+{% endmacro %}
+
 {# k: metrics.Kpi; the info card names the rating in words, so it does not rely on color alone #}
 {% macro kpi(k) %}
-{% call card() %}
-  <p class="panel-title text-sm text-slate-500">{{ k.column.title }}</p>
-  <p class="kpi-value mt-1 text-2xl font-semibold tabular-nums">{{ amount(k.value, k.column.kind, k.column.unit) }}</p>
+{% call value_card(k.column.title, k.value, k.column.kind, k.column.unit) %}
   {% if k.gauge %}{{ meter(k.gauge, 'meter-' ~ k.column.key, k.column.title ~ ': Einordnung') }}{% endif %}
 {% endcall %}
 {% endmacro %}
@@ -268,6 +304,19 @@
     {% endfor %}
   </ol>
   {{ energy_marker(markers[1], unit, 'top') }}
+</div>
+{% endmacro %}
+
+{# Efficiency class next to its scale. cert: certificate.Certificate #}
+{% set energy_unit = 'kWh/(m²·a)' %}
+{% macro energy_class(cert) %}
+{% set rated = cert.bands | selectattr('current') | first %}
+<div class="grid items-center gap-x-8 gap-y-4 md:grid-cols-[auto_1fr]">
+  <div class="eclass" style="--t: {{ rated.tone | round(3) }}">
+    <p class="panel-title text-sm text-slate-500">Effizienzklasse</p>
+    <p class="eclass-value">{{ cert.rating }}</p>
+  </div>
+  {{ energy_scale(cert.bands, cert.markers, energy_unit) }}
 </div>
 {% endmacro %}
 

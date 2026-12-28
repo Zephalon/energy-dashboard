@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import hmac
 from datetime import date
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, jsonify, render_template, request, url_for
 
 from . import auth, certificate, climate, forecast, metrics, plants, solar, sync
 from .db import current_store
@@ -38,6 +37,33 @@ def _require_token(expected: str | None, supplied: str | None) -> None:
     """Answers like an unknown address, so nobody learns that there is something to guess."""
     if not expected or not hmac.compare_digest((supplied or "").encode(), expected.encode()):
         abort(404)
+
+
+def _certificate(settings, store, pv_mode: str | None = None) -> certificate.Certificate | None:
+    return certificate.build(
+        store.daily("0000", "9999"), sync.complete_before(settings, store), settings.house_area_m2,
+        "sax" in settings.sources, pv_mode,
+    )
+
+
+@bp.get("/teilen/<token>")
+def shared(token: str):
+    """Short report for anyone with a valid link, see auth.create_share. Everything else stays behind the login."""
+    expires = auth.share_expiry(token)
+    if not expires:
+        return render_template("share_invalid.html"), 404
+    settings, store = current_settings(), current_store()
+    selected = metrics.recent_range(sync.local_today(settings))
+    selection = metrics.select(metrics.build_months(*store.monthly(*selected.iso), LABELS, within=selected), selected)
+    chart = metrics.report_chart(metrics.build_days(store.daily(*selected.iso), selected.first, selected.last))
+    return render_template(
+        "share.html",
+        until=metrics.format_local(expires, ZoneInfo(settings.timezone)),
+        selected=selected,
+        values=metrics.report_values(selection.total),
+        chart=chart,
+        cert=_certificate(settings, store),
+    )
 
 
 @bp.get("/")
@@ -153,10 +179,7 @@ def certificate_page():
     settings, store = current_settings(), current_store()
     today = sync.local_today(settings)
     has_pv = "sax" in settings.sources
-    cert = certificate.build(
-        store.daily("0000", "9999"), sync.complete_before(settings, store), settings.house_area_m2,
-        has_pv, request.args.get("pv"),
-    )
+    cert = _certificate(settings, store, request.args.get("pv"))
     context = {
         "sync_info": _sync_info(settings, store),
         "cert": cert,
@@ -230,8 +253,7 @@ def manual_sync():
     auth.check_csrf()
     for category, text in _sync_messages(sync.run(current_settings(), current_store(), max_age=sync.MANUAL_MAX_AGE)):
         flash(text, category)
-    same_site = urlsplit(request.referrer or "").netloc == request.host
-    return redirect(request.referrer if same_site else url_for("views.index"), 303)
+    return auth.redirect_back()
 
 
 @bp.get("/sync")

@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS login_failures (
     ip TEXT NOT NULL,
     ts REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS shares (
+    token_hash TEXT PRIMARY KEY,
+    expires TEXT NOT NULL
+);
 """
 
 Row = tuple[str, str, float]  # (day, metric, kwh); non-energy metrics (temp_*) use the kwh column as plain value
@@ -173,6 +177,21 @@ class Store:
     def add_login_failure(self, ip: str) -> None:
         with self._conn() as conn:
             conn.execute("INSERT INTO login_failures (ip, ts) VALUES (?, ?)", (ip, time.time()))
+
+    def add_share(self, token_hash: str, expires: str) -> None:
+        """expires: UTC timestamp as from utcnow"""
+        with self._conn() as conn:
+            conn.execute("DELETE FROM shares WHERE expires <= ?", (utcnow(),))
+            conn.execute("INSERT INTO shares (token_hash, expires) VALUES (?, ?)", (token_hash, expires))
+
+    def shares(self) -> dict[str, str]:
+        """{token_hash: expires} of the links that are still valid"""
+        with self._conn() as conn:
+            return dict(conn.execute("SELECT token_hash, expires FROM shares WHERE expires > ?", (utcnow(),)).fetchall())
+
+    def delete_shares(self) -> None:
+        with self._conn() as conn:
+            conn.execute("DELETE FROM shares")
 
 
 def current_store() -> Store:

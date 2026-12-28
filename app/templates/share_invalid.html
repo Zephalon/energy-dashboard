@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% from "_macros.html" import brand, card %}
+{% block title %}Link ungültig · Energie{% endblock %}
+{% block body %}
+<main class="flex min-h-screen items-center justify-center p-4">
+  {% call card('w-full max-w-sm space-y-4') %}
+    {{ brand() }}
+    <p>Dieser Link ist ungültig oder abgelaufen.</p>
+  {% endcall %}
+</main>
+{% endblock %}

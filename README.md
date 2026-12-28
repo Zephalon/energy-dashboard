@@ -23,6 +23,7 @@ Kleine, passwortgeschützte Flask-App für das eigene Zuhause. Sie holt Tageswer
 - Energieausweis: fiktiver Verbrauchsausweis mit Effizienzklasse, modelliert für ein typisches Wetterjahr
 - Synchronisation per HTTP-Endpoint oder CLI, mit Max-Alter pro Quelle und Datei-Lock
 - Ein Benutzer, PBKDF2-Passwort-Hash, CSRF-Schutz, Login-Sperre, strikte Security-Header
+- Kurzreport per Link teilen: Basis-Werte der letzten 30 Tage und Effizienzklasse, ohne Login einsehbar, 30 Tage gültig, jederzeit widerrufbar
 - Läuft ohne venv auf Shared Hosting mit Phusion Passenger (z. B. Plesk)
 
 ## Projektstruktur
@@ -38,7 +39,7 @@ Dockerfile, compose.yaml Container der MQTT-Brücke
 app/
   __init__.py          App-Factory, Security-Header
   settings.py          Konfiguration aus .env
-  auth.py              Login, Logout, CSRF, Login-Sperre
+  auth.py              Login, Logout, CSRF, Login-Sperre, Freigabe-Links
   errors.py            Lesbare Fehlertexte der Quellen
   db.py                SQLite: daily(day, source, metric, kwh), meters, sync_state, login_failures
   plants.py            Weitere Solaranlagen: Zählerstände der Brücke annehmen
@@ -374,6 +375,7 @@ Werte kommen in Wh/Tag. Positiv bedeutet Fluss ins Haus, negativ aus dem Haus.
 ## Sicherheit
 
 - Ein Benutzer, das Passwort steht als PBKDF2-Hash in `.env`. Session-Cookie mit `HttpOnly`, `Secure` und `SameSite=Lax`, Gültigkeit 30 Tage.
-- CSRF-Token auf Login und Logout, Sperre nach 5 Fehlversuchen in 15 Minuten pro IP.
+- CSRF-Token auf allen Formularen, Sperre nach 5 Fehlversuchen in 15 Minuten pro IP.
 - CSP, `X-Frame-Options: DENY`, `noindex`, `Cache-Control: no-store`.
 - `/sync` ohne gültiges Token liefert 404.
+- „Kurzreport teilen“ im Profilmenü erzeugt einen Link `/teilen/<Token>`, gültig `SHARE_DAYS` (30) Tage (`app/auth.py`). Wer ihn hat, sieht ohne Login nur `share.html`: Solarstrom, Verbrauch, Autarkie und Arbeitszahl der letzten 30 Tage, den Solarstrom pro Tag und die Effizienzklasse. Kosten, Wohnfläche, Adresse und der Verbrauch pro Tag (verrät Abwesenheiten) fehlen bewusst. In der Datenbank steht nur der SHA-256-Hash des Tokens, der Link wird daher nur einmal angezeigt. „Freigaben beenden“ macht alle Links sofort ungültig.

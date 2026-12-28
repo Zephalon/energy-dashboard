@@ -535,6 +535,35 @@ def kpis(total: dict[str, float | None]) -> list[Kpi]:
     ]
 
 
+@dataclass(frozen=True)
+class ReportValue:
+    title: str
+    value: float | None
+    kind: str  # fmt kind
+    unit: str
+    note: str
+
+
+def report_values(total: dict[str, float | None]) -> list[ReportValue]:
+    """The few values of the shared report, in words for people who do not know the house"""
+
+    def share(key: str, text: str) -> str:
+        return f"{fmt(total[key], 'pct')} % {text}" if total.get(key) is not None else ""
+
+    return [
+        ReportValue("Solarstrom erzeugt", total.get("pv"), "kwh", "kWh", share("self_use", "davon selbst genutzt")),
+        ReportValue("Strom verbraucht", total.get("house"), "kwh", "kWh", share("hp_share", "davon für die Wärmepumpe")),
+        ReportValue("Autarkie", total.get("autarky"), "pct", "%", "des Verbrauchs ohne Strom aus dem Netz gedeckt"),
+        ReportValue("Wärmepumpe", total.get("cop"), "ratio", "", "kWh Wärme aus 1 kWh Strom (Arbeitszahl)"),
+    ]
+
+
+def report_chart(days: Days) -> dict:
+    """Solar yield per day. The consumption per day is left out on purpose: it shows when nobody is at home."""
+    chart = Chart("Solarstrom pro Tag", ("pv",), bars=True, digits=1)
+    return {"views": {"day": chart_view([day_label(k) for k, _ in days], [v for _, v in days], (chart,))}, "default": "day"}
+
+
 def range_stats(
     selection: Selection, area_m2: float | None, price: float | None, plant_keys: tuple[str, ...] = ()
 ) -> tuple[list[StatCard], str]:

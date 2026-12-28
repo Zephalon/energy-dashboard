@@ -13,3 +13,17 @@ document.addEventListener("submit", ({ target }) => {
   button.textContent = target.dataset.busy;
   button.disabled = true;
 });
+
+// [data-copy]: the button copies the text of the field next to it. Without clipboard access (plain http) it stays selected.
+document.addEventListener("click", async ({ target }) => {
+  const button = target.closest("[data-copy] button");
+  if (!button) return;
+  const input = button.closest("[data-copy]").querySelector("input");
+  input.select();
+  try {
+    await navigator.clipboard.writeText(input.value);
+    button.textContent = "Kopiert";
+  } catch {
+    button.textContent = "Markiert, bitte kopieren";
+  }
+});
