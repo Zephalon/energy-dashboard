@@ -122,14 +122,16 @@
 </h2>
 {% endmacro %}
 
-{# Month range form (needs range.js); the default button links to the page without parameters #}
-{% macro range_form(endpoint, months, range_from, range_to, default_label, is_default) %}
-<form method="get" action="{{ url_for(endpoint) }}" data-range-form class="flex flex-wrap items-end gap-3" aria-label="Zeitraum">
-  {{ month_select('from', 'Von', months, range_from) }}
-  {{ month_select('to', 'Bis', months, range_to) }}
-  {{ button('Anzeigen', primary=True) }}
-  {{ button(default_label, href=url_for(endpoint), current=is_default) }}
-</form>
+{# Period selection: one-click presets (options of link_group) and a free month range (needs range.js) #}
+{% macro range_form(endpoint, months, range_from, range_to, presets) %}
+<div class="flex flex-wrap items-end gap-x-8 gap-y-4">
+  {{ link_group('Schnellauswahl Zeitraum', presets) }}
+  <form method="get" action="{{ url_for(endpoint) }}" data-range-form class="flex flex-wrap items-end gap-3" aria-label="Zeitraum nach Monaten">
+    {{ month_select('from', 'Von', months, range_from) }}
+    {{ month_select('to', 'Bis', months, range_to) }}
+    {{ button('Anzeigen', primary=True) }}
+  </form>
+</div>
 {% endmacro %}
 
 {# Chart.js plus the shared theme helpers; page scripts follow (all deferred, so order is kept) #}

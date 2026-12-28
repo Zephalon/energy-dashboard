@@ -10,6 +10,7 @@ from . import plants
 
 MONTH_KEY = re.compile(r"\d{4}-(0[1-9]|1[0-2])")  # YYYY-MM
 DEFAULT_MONTHS = 12  # default range: the latest n complete months with data
+RECENT_DAYS = 30  # quick selection: the latest n days before today
 DAILY_MAX_MONTHS = 3  # ranges up to n months preselect the daily chart view
 SAX_KEYS = ("pv", "grid_import", "grid_export", "bat_charge", "bat_discharge")
 HEAT_MODES = ("heating", "dhw")  # modes that produce heat; cooling is excluded from heat and COP
@@ -170,21 +171,15 @@ class Period:
     raw: dict[str, float]  # source values incl. heat fallback, summed for ranges
     days: dict[str, int] = field(default_factory=dict)  # source -> days with data
     coverage: str = ""
-
-    @property
-    def label(self) -> str:
-        return month_label(self.key)
+    label: str = ""
 
 
 @dataclass
 class Selection:
     total: dict[str, float | None]
     months: list[Period]  # newest first
-    days: dict[str, int] = field(default_factory=dict)  # source -> days with data
-
-    @property
-    def span(self) -> str:
-        return span_label(self.months[-1].key, self.months[0].key)
+    days: dict[str, int]  # source -> days with data
+    span: str  # label of the period
 
 
 @dataclass(frozen=True)
@@ -285,6 +280,16 @@ def month_label(key: str) -> str:
     return f"{m}.{y}"
 
 
+def part_label(key: str, first: date, last: date) -> str:
+    """Label of the part of month key (YYYY-MM) within first..last: MM.YYYY if complete, else DD.–DD.MM.YYYY"""
+    month = month_days(key, key)
+    start, end = max(first, month[0]), min(last, month[1])
+    if (start, end) == month:
+        return month_label(key)
+    days = f"{start:%d}." if start == end else f"{start:%d}.–{end:%d}."
+    return days + month_label(key)
+
+
 def _add(target: dict, source: dict) -> None:
     for key, value in source.items():
         target[key] = target.get(key, 0) + value
@@ -295,15 +300,20 @@ def build_months(
     coverage: dict[str, dict[str, int]],
     labels: dict[str, str],
     display_from: str = DISPLAY_FROM,
+    period: tuple[date, date] | None = None,
 ) -> list[Period]:
-    """All months from display_from on, newest first."""
+    """All months from display_from on, newest first.
+
+    period: (first, last) day if totals cover only these days, so the labels of cut months name them.
+    """
     months = []
     for key in sorted(totals, reverse=True):
         if key < display_from:
             continue
         raw = with_heat_fallback(totals[key])
         days = coverage.get(key, {})
-        months.append(Period(key, derive(raw), raw, days, _coverage(days, labels)))
+        label = part_label(key, *period) if period else month_label(key)
+        months.append(Period(key, derive(raw), raw, days, _coverage(days, labels), label))
     return months
 
 
@@ -327,14 +337,20 @@ def resolve_range(keys: list[str], start: str | None, end: str | None, default: 
     return (end, start) if start > end else (start, end)
 
 
-def select(months: list[Period], start: str, end: str) -> Selection:
+def recent_period(today: date) -> tuple[date, date]:
+    """First and last of the RECENT_DAYS days before the running (incomplete) day"""
+    return today - timedelta(days=RECENT_DAYS), today - timedelta(days=1)
+
+
+def select(months: list[Period], start: str, end: str, span: str = "") -> Selection:
+    """span: label of the period, default: the months from start to end"""
     picked = [m for m in months if start <= m.key <= end]
     raw: dict[str, float] = {}
     days: dict[str, int] = {}
     for m in picked:
         _add(raw, m.raw)
         _add(days, m.days)
-    return Selection(derive(raw), picked, days)
+    return Selection(derive(raw), picked, days, span or span_label(picked[-1].key, picked[0].key))
 
 
 def month_days(start: str, end: str) -> tuple[date, date]:

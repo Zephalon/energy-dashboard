@@ -50,11 +50,23 @@ def index():
     keys = [m.key for m in months]
     today = sync.local_today(settings)
     default = metrics.default_range(keys, current=today.isoformat()[:7])
-    start, end = metrics.resolve_range(keys, request.args.get("from"), request.args.get("to"), default)
-    selection = metrics.select(months, start, end)
+    # Quick selection of the latest days, offered only if they hold data
+    recent = metrics.recent_period(today)
+    recent_months = metrics.build_months(*store.monthly(*(d.isoformat() for d in recent)), LABELS, period=recent)
+    is_recent = bool(recent_months) and request.args.get("days") == str(metrics.RECENT_DAYS)
+    if is_recent:
+        start, end = recent_months[-1].key, recent_months[0].key
+        first, last = recent
+        selection = metrics.select(recent_months, start, end, "–".join(metrics.day_label(d.isoformat()) for d in recent))
+    else:
+        start, end = metrics.resolve_range(keys, request.args.get("from"), request.args.get("to"), default)
+        first, last = metrics.month_days(start, end)
+        selection = metrics.select(months, start, end)
+    presets = [(url_for("views.index"), f"Letzte {metrics.DEFAULT_MONTHS} Monate", not is_recent and (start, end) == default)]
+    if recent_months:
+        presets.insert(0, (url_for("views.index", days=metrics.RECENT_DAYS), f"Letzte {metrics.RECENT_DAYS} Tage", is_recent))
     plant_keys = tuple(sorted(key for key in selection.total if key.startswith(plants.PREFIX)))
     # Daily chart view without the running (incomplete) day
-    first, last = metrics.month_days(start, end)
     last = min(last, today - timedelta(days=1))
     measured = store.daily(first.isoformat(), last.isoformat())
     days = metrics.build_days(measured, first, last)
@@ -67,8 +79,8 @@ def index():
         months=months,
         range_from=start,
         range_to=end,
-        is_default=(start, end) == default,
-        default_months=metrics.DEFAULT_MONTHS,
+        presets=presets,
+        recent_days=metrics.RECENT_DAYS if is_recent else None,
         kpis=metrics.kpis(selection.total),
         chart=metrics.chart_data(
             selection,
@@ -111,7 +123,7 @@ def forecast_page():
         months=months,
         range_from=start,
         range_to=end,
-        is_default=(start, end) == default,
+        presets=[(url_for("views.forecast_page"), "Standard", (start, end) == default)],
         points=points,
         model=model,
         min_days=forecast.MIN_HEATING_DAYS,

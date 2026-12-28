@@ -16,7 +16,7 @@ Kleine, passwortgeschützte Flask-App für das eigene Zuhause. Sie holt Tageswer
 
 ## Features
 
-- Monatsübersicht für einen frei wählbaren Zeitraum mit Kennzahlen (Hausverbrauch, Arbeitszahl, Autarkie, Eigenverbrauch …)
+- Monatsübersicht für die letzten 30 Tage, die letzten 12 Monate oder einen frei wählbaren Zeitraum mit Kennzahlen (Hausverbrauch, Arbeitszahl, Autarkie, Eigenverbrauch …)
 - Diagramme (Chart.js) für den gewählten Zeitraum
 - Wettervergleich: Außentemperatur, Heizgradtage und Globalstrahlung des Zeitraums gegen dieselben Kalendertage der letzten fünf vollständigen DWD-Jahre, als Skala in der Übersicht und als gestrichelte Linie im Verlauf
 - Prognosen: täglicher Heizbedarf (Wärme und WP-Strom) für +20 … −15 °C Außentemperatur, abgeleitet aus Tagesdaten und DWD-Temperaturen, dazu ein typisches Jahr mit WP-Strom, Wärme und PV-Erzeugung je Monat
@@ -306,11 +306,11 @@ Unter `room` in `vaillant/auto` stehen `raised` (Anhebung in °C), `base` (Soll 
 | Ø Stromkosten pro Monat | Ø pro Tag × 365,25 / 12 × `ELECTRICITY_PRICE` (ohne Grundgebühr) |
 | Heizenergie pro m² | WP-Strom bzw. erzeugte Wärme für Heizen + Warmwasser im Zeitraum / `HOUSE_AREA_M2` |
 
-Die Statistik bezieht sich auf die Monate des gewählten Zeitraums. Ohne `ELECTRICITY_PRICE` bzw. `HOUSE_AREA_M2` entfällt die jeweilige Karte.
+Die Statistik bezieht sich auf den gewählten Zeitraum. Ohne `ELECTRICITY_PRICE` bzw. `HOUSE_AREA_M2` entfällt die jeweilige Karte.
 
-PV ist der SAX-Wert plus die [weiteren Solaranlagen](#weitere-solaranlagen), sofern welche gemeldet werden. Angezeigt werden Monate ab `DISPLAY_FROM` in `app/metrics.py`, den Zeitraum wählt man monatsgenau über Von/Bis (`/?from=2026-05&to=2026-11`). Standard sind die letzten 12 kompletten Monate mit Daten (`DEFAULT_MONTHS`), der laufende Monat lässt sich manuell dazuwählen.
+PV ist der SAX-Wert plus die [weiteren Solaranlagen](#weitere-solaranlagen), sofern welche gemeldet werden. Angezeigt werden Monate ab `DISPLAY_FROM` in `app/metrics.py`, den Zeitraum wählt man monatsgenau über Von/Bis (`/?from=2026-05&to=2026-11`). Standard sind die letzten 12 kompletten Monate mit Daten (`DEFAULT_MONTHS`), der laufende Monat lässt sich manuell dazuwählen. Die Schnellauswahl „Letzte 30 Tage“ (`/?days=30`, `RECENT_DAYS`) rechnet taggenau bis einschließlich gestern. Angeschnittene Monate enthalten in der Tabelle nur die Tage im Zeitraum und sind entsprechend beschriftet (z. B. `28.–30.11.2026`). Der Button erscheint nur, wenn es für diese Tage Daten gibt.
 
-Die Diagramme lassen sich zwischen Monats- und Tageswerten umschalten. Bei Zeiträumen bis `DAILY_MAX_MONTHS` (3) Monaten sind die Tage vorausgewählt. Die Tagesansicht lässt den laufenden, unvollständigen Tag weg. Tabelle und Kennzahlen bleiben monatsbasiert.
+Die Diagramme lassen sich zwischen Monats- und Tageswerten umschalten. Bei Zeiträumen bis `DAILY_MAX_MONTHS` (3) Monaten sind die Tage vorausgewählt. Die Tagesansicht lässt den laufenden, unvollständigen Tag weg. Die Tabelle bleibt monatsbasiert.
 
 ## Prognosen
 

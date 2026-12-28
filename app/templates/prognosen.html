@@ -9,7 +9,7 @@
   <section class="space-y-4">
     {{ section_title('Heizenergie nach Außentemperatur', span) }}
 
-    {{ range_form('views.forecast_page', months, range_from, range_to, 'Standard', is_default) }}
+    {{ range_form('views.forecast_page', months, range_from, range_to, presets) }}
 
     {% if model %}
     <div class="grid gap-4 md:grid-cols-3">

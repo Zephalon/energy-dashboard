@@ -105,20 +105,23 @@ class Store:
         with self._conn() as conn:
             return conn.execute("SELECT MIN(day) FROM daily WHERE source = ?", (source,)).fetchone()[0]
 
-    def monthly(self) -> tuple[dict[str, dict[str, float]], dict[str, dict[str, int]]]:
-        """Returns ({month: {metric: kwh}}, {month: {source: day_count}})."""
+    def monthly(
+        self, start: str = "0000", end: str = "9999"
+    ) -> tuple[dict[str, dict[str, float]], dict[str, dict[str, int]]]:
+        """Returns ({month: {metric: kwh}}, {month: {source: day_count}}) from the days in start..end (YYYY-MM-DD)."""
         totals: dict[str, dict[str, float]] = defaultdict(dict)
         coverage: dict[str, dict[str, int]] = defaultdict(dict)
         with self._conn() as conn:
             for r in conn.execute(
                 "SELECT substr(day, 1, 7) AS month, metric, SUM(kwh) AS kwh "
-                "FROM daily WHERE metric NOT LIKE ? GROUP BY month, metric",
-                (NON_ENERGY,),
+                "FROM daily WHERE metric NOT LIKE ? AND day BETWEEN ? AND ? GROUP BY month, metric",
+                (NON_ENERGY, start, end),
             ):
                 totals[r["month"]][r["metric"]] = r["kwh"]
             for r in conn.execute(
                 "SELECT substr(day, 1, 7) AS month, source, COUNT(DISTINCT day) AS days "
-                "FROM daily GROUP BY month, source"
+                "FROM daily WHERE day BETWEEN ? AND ? GROUP BY month, source",
+                (start, end),
             ):
                 coverage[r["month"]][r["source"]] = r["days"]
         return totals, coverage
