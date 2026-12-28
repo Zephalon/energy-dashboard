@@ -23,7 +23,7 @@ Kleine, passwortgeschützte Flask-App für das eigene Zuhause. Sie holt Tageswer
 - Energieausweis: fiktiver Verbrauchsausweis mit Effizienzklasse, modelliert für ein typisches Wetterjahr
 - Synchronisation per HTTP-Endpoint oder CLI, mit Max-Alter pro Quelle und Datei-Lock
 - Ein Benutzer, PBKDF2-Passwort-Hash, CSRF-Schutz, Login-Sperre, strikte Security-Header
-- Kurzreport per Link teilen: Basis-Werte der letzten 30 Tage und Effizienzklasse, ohne Login einsehbar, 30 Tage gültig, jederzeit widerrufbar
+- Kurzreport per Link teilen: Basis-Werte der letzten 12 Monate und Effizienzklasse, ohne Login einsehbar, 30 Tage gültig, jederzeit widerrufbar
 - Läuft ohne venv auf Shared Hosting mit Phusion Passenger (z. B. Plesk)
 
 ## Projektstruktur
@@ -378,4 +378,4 @@ Werte kommen in Wh/Tag. Positiv bedeutet Fluss ins Haus, negativ aus dem Haus.
 - CSRF-Token auf allen Formularen, Sperre nach 5 Fehlversuchen in 15 Minuten pro IP.
 - CSP, `X-Frame-Options: DENY`, `noindex`, `Cache-Control: no-store`.
 - `/sync` ohne gültiges Token liefert 404.
-- „Kurzreport teilen“ im Profilmenü erzeugt einen Link `/teilen/<Token>`, gültig `SHARE_DAYS` (30) Tage (`app/auth.py`). Wer ihn hat, sieht ohne Login nur `share.html`: Solarstrom, Verbrauch, Autarkie und Arbeitszahl der letzten 30 Tage, den Solarstrom pro Tag und die Effizienzklasse. Kosten, Wohnfläche, Adresse und der Verbrauch pro Tag (verrät Abwesenheiten) fehlen bewusst. In der Datenbank steht nur der SHA-256-Hash des Tokens, der Link wird daher nur einmal angezeigt. „Freigaben beenden“ macht alle Links sofort ungültig.
+- „Kurzreport teilen“ im Profilmenü erzeugt einen Link `/teilen/<Token>`, gültig `SHARE_DAYS` (30) Tage (`app/auth.py`). Wer ihn hat, sieht ohne Login nur `share.html`: Solarstrom, Verbrauch, Autarkie und Arbeitszahl der letzten 12 kompletten Monate mit Daten (wie die Übersicht im Standard), den Solarstrom pro Monat und die Effizienzklasse. Kosten, Wohnfläche, Adresse und Tageswerte (der Verbrauch verrät Abwesenheiten) fehlen bewusst. In der Datenbank steht nur der SHA-256-Hash des Tokens, der Link wird daher nur einmal angezeigt. „Freigaben beenden“ macht alle Links sofort ungültig.

@@ -1,19 +1,20 @@
 {% extends "base.html" %}
 {% from "_macros.html" import card, chart_card, chart_scripts, energy_class, page_main, section_title, shared_header, value_card %}
 {% block title %}Kurzreport · Energie{% endblock %}
-{# Seen without a login: only what is meant for people outside of the household. No costs, floor area, address or daily consumption. #}
+{# Seen without a login: only what is meant for people outside of the household. No costs, floor area, address or daily values. #}
 {% block body %}
 {{ shared_header(until) }}
 
 <main class="{{ page_main }}">
+  {% if selection %}
   <section class="space-y-4">
-    {{ section_title('Letzte %d Tage' % selected.days, selected.label) }}
+    {{ section_title(selection.range.label, selection.range.size) }}
     <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       {% for v in values %}
       {% call value_card(v.title, v.value, v.kind, v.unit) %}<p class="mt-2 text-sm text-slate-500">{{ v.note if v.value is not none }}</p>{% endcall %}
       {% endfor %}
     </div>
-    {% for c in chart.views.day.charts %}{{ chart_card(c.title, c.unit, 'data-chart', loop.index0) }}{% endfor %}
+    {% for c in chart.views.month.charts %}{{ chart_card(c.title, c.unit, 'data-chart', loop.index0) }}{% endfor %}
     <script type="application/json" id="chart-data">{{ chart | tojson }}</script>
   </section>
 
@@ -25,5 +26,8 @@
   </section>
   {% endif %}
   {{ chart_scripts('charts.js') }}
+  {% else %}
+  {% call card() %}<p class="text-sm text-slate-500">Noch keine Daten.</p>{% endcall %}
+  {% endif %}
 </main>
 {% endblock %}

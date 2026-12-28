@@ -39,6 +39,16 @@ def _require_token(expected: str | None, supplied: str | None) -> None:
         abort(404)
 
 
+def _ranges(keys: list[str], today: date) -> tuple[metrics.DateRange, metrics.DateRange]:
+    """(selectable range, default range); keys: months with data, newest first"""
+    bounds = metrics.selectable_range(keys, today)
+    return bounds, metrics.default_range(keys, current=today.isoformat()[:7]).clamp(bounds)
+
+
+def _select(store, selected: metrics.DateRange) -> metrics.Selection:
+    return metrics.select(metrics.build_months(*store.monthly(*selected.iso), LABELS, within=selected), selected)
+
+
 def _certificate(settings, store, pv_mode: str | None = None) -> certificate.Certificate | None:
     return certificate.build(
         store.daily("0000", "9999"), sync.complete_before(settings, store), settings.house_area_m2,
@@ -53,15 +63,18 @@ def shared(token: str):
     if not expires:
         return render_template("share_invalid.html"), 404
     settings, store = current_settings(), current_store()
-    selected = metrics.recent_range(sync.local_today(settings))
-    selection = metrics.select(metrics.build_months(*store.monthly(*selected.iso), LABELS, within=selected), selected)
-    chart = metrics.report_chart(metrics.build_days(store.daily(*selected.iso), selected.first, selected.last))
+    until = metrics.format_local(expires, ZoneInfo(settings.timezone))
+    keys = [m.key for m in metrics.build_months(*store.monthly(), LABELS)]
+    if not keys:
+        return render_template("share.html", selection=None, until=until)
+    _, selected = _ranges(keys, sync.local_today(settings))
+    selection = _select(store, selected)
     return render_template(
         "share.html",
-        until=metrics.format_local(expires, ZoneInfo(settings.timezone)),
-        selected=selected,
+        until=until,
+        selection=selection,
         values=metrics.report_values(selection.total),
-        chart=chart,
+        chart=metrics.report_chart(selection),
         cert=_certificate(settings, store),
     )
 
@@ -80,14 +93,13 @@ def index():
 
     keys = [m.key for m in months]
     today = sync.local_today(settings)
-    bounds = metrics.selectable_range(keys, today)
-    default = metrics.default_range(keys, current=today.isoformat()[:7]).clamp(bounds)
+    bounds, default = _ranges(keys, today)
     recent = metrics.recent_range(today).clamp(bounds)
     if request.args.get("days") == str(metrics.RECENT_DAYS):
         selected = recent
     else:
         selected = metrics.resolve_range(bounds, request.args.get("from"), request.args.get("to"), default)
-    selection = metrics.select(metrics.build_months(*store.monthly(*selected.iso), LABELS, within=selected), selected)
+    selection = _select(store, selected)
     plant_keys = tuple(sorted(key for key in selection.total if key.startswith(plants.PREFIX)))
     measured = store.daily(*selected.iso)
     days = metrics.build_days(measured, selected.first, selected.last)
@@ -142,8 +154,7 @@ def forecast_page():
 
     keys = [m.key for m in months]
     today = sync.local_today(settings)
-    bounds = metrics.selectable_range(keys, today)
-    default = metrics.default_range(keys, current=today.isoformat()[:7]).clamp(bounds)
+    bounds, default = _ranges(keys, today)
     selected = metrics.resolve_range(bounds, request.args.get("from"), request.args.get("to"), default)
     complete = sync.complete_before(settings, store)
     measured = store.daily(*selected.iso)

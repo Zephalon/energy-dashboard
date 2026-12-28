@@ -558,10 +558,11 @@ def report_values(total: dict[str, float | None]) -> list[ReportValue]:
     ]
 
 
-def report_chart(days: Days) -> dict:
-    """Solar yield per day. The consumption per day is left out on purpose: it shows when nobody is at home."""
-    chart = Chart("Solarstrom pro Tag", ("pv",), bars=True, digits=1)
-    return {"views": {"day": chart_view([day_label(k) for k, _ in days], [v for _, v in days], (chart,))}, "default": "day"}
+def report_chart(selection: Selection) -> dict:
+    """Solar yield per month. No daily values on purpose: the consumption per day shows when nobody is at home."""
+    chart = Chart("Solarstrom pro Monat", ("pv",), bars=True)
+    months = selection.months[::-1]
+    return {"views": {"month": chart_view([m.label for m in months], [m.values for m in months], (chart,))}, "default": "month"}
 
 
 def range_stats(
