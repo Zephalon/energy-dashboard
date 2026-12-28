@@ -18,10 +18,11 @@
   const toggles = document.querySelectorAll("[data-resolution]");
   let view = initial; // "month" | "day"
 
-  // Formatting for one plot ({kind, unit}); values are scaled before formatting
-  const formatter = ({ kind, unit }) => {
+  // Formatting for one plot ({kind, unit, digits?}); values are scaled before formatting.
+  // digits overrides the decimals of the kind, but not those of the axis
+  const formatter = ({ kind, unit, digits: own }) => {
     const { scale, digits, tick = digits } = FORMATS[kind];
-    const fmt = (v) => format(v, digits);
+    const fmt = (v) => format(v, own ?? digits);
     return { scale, tick, text: (name, v) => `${name}: ${fmt(v)} ${unit}`.trim() };
   };
 
@@ -32,7 +33,7 @@
     const points = ringPoints();
     const sum = (items) => items.reduce((total, item) => total + (item.parsed.y ?? 0), 0);
 
-    // plot: a chart or its context ({kind, unit, series, stacked?, bar?}).
+    // plot: a chart or its context ({kind, unit, series, digits?, stacked?, bar?}).
     // context: plot whose values are added to the tooltip; aligned: fixed y axis width; xTicks: show the x labels.
     const create = (canvas, plot, { context = null, aligned = false, xTicks = true } = {}) => {
       const { scale, tick, text } = formatter(plot);

@@ -64,7 +64,7 @@ def index():
         selection = metrics.select(months, start, end)
     presets = [(url_for("views.index"), f"Letzte {metrics.DEFAULT_MONTHS} Monate", not is_recent and (start, end) == default)]
     if recent_months:
-        presets.insert(0, (url_for("views.index", days=metrics.RECENT_DAYS), f"Letzte {metrics.RECENT_DAYS} Tage", is_recent))
+        presets.append((url_for("views.index", days=metrics.RECENT_DAYS), f"Letzte {metrics.RECENT_DAYS} Tage", is_recent))
     plant_keys = tuple(sorted(key for key in selection.total if key.startswith(plants.PREFIX)))
     # Daily chart view without the running (incomplete) day
     last = min(last, today - timedelta(days=1))

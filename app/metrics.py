@@ -137,6 +137,7 @@ class Chart:
     bars: bool = False  # grouped bars instead of lines
     # Context series (e.g. weather) in a slim chart below, sharing the x axis; one kind, like keys
     context: tuple[str, ...] = ()
+    digits: int | None = None  # decimals of the values in the tooltip, default: by kind (charts.js)
 
     @property
     def bar(self) -> bool:
@@ -157,7 +158,7 @@ def charts(weather: bool, normals: bool = True, plant_keys: tuple[str, ...] = ()
     plant_keys: metrics of further solar plants, they get a chart of the yield per plant.
     """
     energy, *rest = CHARTS
-    by_plant = (Chart("PV-Erzeugung nach Anlage", ("pv_main", *plant_keys), stacked=True),) if plant_keys else ()
+    by_plant = (Chart("PV-Erzeugung nach Anlage", ("pv_main", *plant_keys), stacked=True, digits=1),) if plant_keys else ()
     return tuple(
         c if weather and normals else replace(c, context=tuple(k for k in c.context if weather and not COLUMNS[k].ref))
         for c in (energy, *by_plant, *rest)
@@ -407,6 +408,7 @@ def chart_view(labels: list[str], rows: Rows, charts: tuple[Chart, ...] = CHARTS
                 "title": c.title,
                 "stacked": c.stacked,
                 "bar": c.bar,
+                "digits": c.digits,
                 **_plot(c.keys, rows, titles),
                 "context": {"title": COLUMNS[c.context[0]].title, **_plot(c.context, rows, titles)} if c.context else None,
             }

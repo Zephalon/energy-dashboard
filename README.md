@@ -16,7 +16,7 @@ Kleine, passwortgeschützte Flask-App für das eigene Zuhause. Sie holt Tageswer
 
 ## Features
 
-- Monatsübersicht für die letzten 30 Tage, die letzten 12 Monate oder einen frei wählbaren Zeitraum mit Kennzahlen (Hausverbrauch, Arbeitszahl, Autarkie, Eigenverbrauch …)
+- Monatsübersicht für die letzten 12 Monate, die letzten 30 Tage oder einen frei wählbaren Zeitraum mit Kennzahlen (Hausverbrauch, Arbeitszahl, Autarkie, Eigenverbrauch …)
 - Diagramme (Chart.js) für den gewählten Zeitraum
 - Wettervergleich: Außentemperatur, Heizgradtage und Globalstrahlung des Zeitraums gegen dieselben Kalendertage der letzten fünf vollständigen DWD-Jahre, als Skala in der Übersicht und als gestrichelte Linie im Verlauf
 - Prognosen: täglicher Heizbedarf (Wärme und WP-Strom) für +20 … −15 °C Außentemperatur, abgeleitet aus Tagesdaten und DWD-Temperaturen, dazu ein typisches Jahr mit WP-Strom, Wärme und PV-Erzeugung je Monat
