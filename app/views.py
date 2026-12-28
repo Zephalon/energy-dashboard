@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hmac
-from datetime import date, timedelta
+from datetime import date
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -29,6 +29,11 @@ def _sync_info(settings, store) -> list[dict]:
     ]
 
 
+def _range_url(endpoint: str, selected: metrics.DateRange) -> str:
+    first, last = selected.iso
+    return url_for(endpoint, **{"from": first, "to": last})
+
+
 def _require_token(expected: str | None, supplied: str | None) -> None:
     """Answers like an unknown address, so nobody learns that there is something to guess."""
     if not expected or not hmac.compare_digest((supplied or "").encode(), expected.encode()):
@@ -49,44 +54,42 @@ def index():
 
     keys = [m.key for m in months]
     today = sync.local_today(settings)
-    default = metrics.default_range(keys, current=today.isoformat()[:7])
-    # Quick selection of the latest days, offered only if they hold data
-    recent = metrics.recent_period(today)
-    recent_months = metrics.build_months(*store.monthly(*(d.isoformat() for d in recent)), LABELS, period=recent)
-    is_recent = bool(recent_months) and request.args.get("days") == str(metrics.RECENT_DAYS)
-    if is_recent:
-        start, end = recent_months[-1].key, recent_months[0].key
-        first, last = recent
-        selection = metrics.select(recent_months, start, end, "–".join(metrics.day_label(d.isoformat()) for d in recent))
+    bounds = metrics.selectable_range(keys, today)
+    default = metrics.default_range(keys, current=today.isoformat()[:7]).clamp(bounds)
+    recent = metrics.recent_range(today).clamp(bounds)
+    if request.args.get("days") == str(metrics.RECENT_DAYS):
+        selected = recent
     else:
-        start, end = metrics.resolve_range(keys, request.args.get("from"), request.args.get("to"), default)
-        first, last = metrics.month_days(start, end)
-        selection = metrics.select(months, start, end)
-    presets = [(url_for("views.index"), f"Letzte {metrics.DEFAULT_MONTHS} Monate", not is_recent and (start, end) == default)]
-    if recent_months:
-        presets.append((url_for("views.index", days=metrics.RECENT_DAYS), f"Letzte {metrics.RECENT_DAYS} Tage", is_recent))
+        selected = metrics.resolve_range(bounds, request.args.get("from"), request.args.get("to"), default)
+    selection = metrics.select(metrics.build_months(*store.monthly(*selected.iso), LABELS, within=selected), selected)
     plant_keys = tuple(sorted(key for key in selection.total if key.startswith(plants.PREFIX)))
-    # Daily chart view without the running (incomplete) day
-    last = min(last, today - timedelta(days=1))
-    measured = store.daily(first.isoformat(), last.isoformat())
-    days = metrics.build_days(measured, first, last)
+    measured = store.daily(*selected.iso)
+    days = metrics.build_days(measured, selected.first, selected.last)
+    # Short ranges list their days in the table, newest first like the months; rows: (label, values, title, link)
+    if selected.days <= metrics.TABLE_MAX_DAYS:
+        table = {"label": "Tag", "rows": [(metrics.day_label(key), values, "", None) for key, values in reversed(days)]}
+    else:
+        table = {"label": "Monat", "rows": [
+            (m.label, m.values, m.coverage, _range_url("views.index", selected.month(m.key))) for m in selection.months
+        ]}
     # Weather normals: the same calendar days of the reference years before the selection
-    normals = climate.normals(store.daily("0000", "9999"), start[:4]) if context["weather"] else None
+    normals = climate.normals(store.daily("0000", "9999"), str(selected.first.year)) if context["weather"] else None
     stats, stats_basis = metrics.range_stats(selection, settings.house_area_m2, settings.electricity_price, plant_keys)
     return render_template(
         "months.html",
         selection=selection,
-        months=months,
-        range_from=start,
-        range_to=end,
-        presets=presets,
-        recent_days=metrics.RECENT_DAYS if is_recent else None,
+        bounds=bounds,
+        presets=[
+            (url_for("views.index"), f"Letzte {metrics.DEFAULT_MONTHS} Monate", selected == default),
+            (url_for("views.index", days=metrics.RECENT_DAYS), f"Letzte {metrics.RECENT_DAYS} Tage", selected == recent),
+        ],
+        table=table,
         kpis=metrics.kpis(selection.total),
         chart=metrics.chart_data(
             selection,
             days,
             metrics.charts(context["weather"], bool(normals), plant_keys),
-            climate.chart_rows(normals, measured, first, last) if normals else None,
+            climate.chart_rows(normals, measured, selected.first, selected.last) if normals else None,
             normals.titles if normals else None,
         ),
         normals=normals,
@@ -112,23 +115,22 @@ def forecast_page():
         return render_template("prognosen.html", model=None, **context)
 
     keys = [m.key for m in months]
-    today = sync.local_today(settings).isoformat()
-    default = metrics.default_range(keys, current=today[:7])
-    start, end = metrics.resolve_range(keys, request.args.get("from"), request.args.get("to"), default)
+    today = sync.local_today(settings)
+    bounds = metrics.selectable_range(keys, today)
+    default = metrics.default_range(keys, current=today.isoformat()[:7]).clamp(bounds)
+    selected = metrics.resolve_range(bounds, request.args.get("from"), request.args.get("to"), default)
     complete = sync.complete_before(settings, store)
-    measured = store.daily(*(d.isoformat() for d in metrics.month_days(start, end)))
+    measured = store.daily(*selected.iso)
     points = forecast.points(measured, complete)
     model = forecast.fit(points)
     context.update(
-        months=months,
-        range_from=start,
-        range_to=end,
-        presets=[(url_for("views.forecast_page"), "Standard", (start, end) == default)],
+        selected=selected,
+        bounds=bounds,
+        presets=[(url_for("views.forecast_page"), "Standard", selected == default)],
         points=points,
         model=model,
         min_days=forecast.MIN_HEATING_DAYS,
         min_heat_kwh=metrics.fmt(forecast.MIN_HEAT_KWH),
-        span=metrics.span_label(start, end),
         pv_min_days=solar.MIN_MONTH_DAYS,
     )
     if model:

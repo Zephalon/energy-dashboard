@@ -16,7 +16,7 @@ Kleine, passwortgeschützte Flask-App für das eigene Zuhause. Sie holt Tageswer
 
 ## Features
 
-- Monatsübersicht für die letzten 12 Monate, die letzten 30 Tage oder einen frei wählbaren Zeitraum mit Kennzahlen (Hausverbrauch, Arbeitszahl, Autarkie, Eigenverbrauch …)
+- Übersicht nach Monaten oder Tagen für die letzten 12 Monate, die letzten 30 Tage oder einen taggenau wählbaren Zeitraum mit Kennzahlen (Hausverbrauch, Arbeitszahl, Autarkie, Eigenverbrauch …)
 - Diagramme (Chart.js) für den gewählten Zeitraum
 - Wettervergleich: Außentemperatur, Heizgradtage und Globalstrahlung des Zeitraums gegen dieselben Kalendertage der letzten fünf vollständigen DWD-Jahre, als Skala in der Übersicht und als gestrichelte Linie im Verlauf
 - Prognosen: täglicher Heizbedarf (Wärme und WP-Strom) für +20 … −15 °C Außentemperatur, abgeleitet aus Tagesdaten und DWD-Temperaturen, dazu ein typisches Jahr mit WP-Strom, Wärme und PV-Erzeugung je Monat
@@ -301,16 +301,18 @@ Unter `room` in `vaillant/auto` stehen `raised` (Anhebung in °C), `base` (Soll 
 | WP-Strom nach Nutzung | Strom je Modus im Zeitraum und Anteil am WP-Strom |
 | WP-Anteil | WP-Strom / Hausverbrauch |
 | Autarkie | 1 − Netzbezug / Hausverbrauch |
-| Eigenverbrauch | (PV − Einspeisung) / PV |
+| Eigenverbrauch | (PV − Einspeisung) / PV, ohne PV-Erzeugung 100 % |
 | Ø pro Tag | Summe im Zeitraum / Tage mit Daten (SAX, für WP-Strom Vaillant) |
 | Ø Stromkosten pro Monat | Ø pro Tag × 365,25 / 12 × `ELECTRICITY_PRICE` (ohne Grundgebühr) |
 | Heizenergie pro m² | WP-Strom bzw. erzeugte Wärme für Heizen + Warmwasser im Zeitraum / `HOUSE_AREA_M2` |
 
 Die Statistik bezieht sich auf den gewählten Zeitraum. Ohne `ELECTRICITY_PRICE` bzw. `HOUSE_AREA_M2` entfällt die jeweilige Karte.
 
-PV ist der SAX-Wert plus die [weiteren Solaranlagen](#weitere-solaranlagen), sofern welche gemeldet werden. Angezeigt werden Monate ab `DISPLAY_FROM` in `app/metrics.py`, den Zeitraum wählt man monatsgenau über Von/Bis (`/?from=2026-05&to=2026-11`). Standard sind die letzten 12 kompletten Monate mit Daten (`DEFAULT_MONTHS`), der laufende Monat lässt sich manuell dazuwählen. Die Schnellauswahl „Letzte 30 Tage“ (`/?days=30`, `RECENT_DAYS`) rechnet taggenau bis einschließlich gestern. Angeschnittene Monate enthalten in der Tabelle nur die Tage im Zeitraum und sind entsprechend beschriftet (z. B. `28.–30.11.2026`). Der Button erscheint nur, wenn es für diese Tage Daten gibt.
+PV ist der SAX-Wert plus die [weiteren Solaranlagen](#weitere-solaranlagen), sofern welche gemeldet werden. Angezeigt werden Monate ab `DISPLAY_FROM` in `app/metrics.py`, den Zeitraum wählt man taggenau über Von/Bis (`/?from=2026-09-15&to=2026-11-30`, ganze Monate auch als `/?from=2026-05&to=2026-11`), höchstens bis gestern, weil der laufende Tag unvollständig ist. Daneben gibt es zwei Schnellauswahlen: die letzten 12 kompletten Monate mit Daten (Standard, `DEFAULT_MONTHS`) und die letzten 30 Tage bis einschließlich gestern (`/?days=30`, `RECENT_DAYS`).
 
-Die Diagramme lassen sich zwischen Monats- und Tageswerten umschalten. Bei Zeiträumen bis `DAILY_MAX_MONTHS` (3) Monaten sind die Tage vorausgewählt. Die Tagesansicht lässt den laufenden, unvollständigen Tag weg. Die Tabelle bleibt monatsbasiert.
+Bis `TABLE_MAX_DAYS` (60) Tage listet die Tabelle einzelne Tage, darüber Monate. Ein Klick auf einen Monat öffnet dessen Tage. Angeschnittene Monate enthalten nur die Tage im Zeitraum und sind entsprechend beschriftet (z. B. `15.–30.09.2026`).
+
+Die Diagramme lassen sich zwischen Monats- und Tageswerten umschalten. Bei Zeiträumen bis `DAILY_MAX_MONTHS` (3) Monaten sind die Tage vorausgewählt. Die Tagesansicht lässt den laufenden, unvollständigen Tag weg.
 
 ## Prognosen
 
@@ -326,7 +328,7 @@ Als vollständig gelten nur Tage vor dem letzten erfolgreichen Sync jeder Quelle
 | Arbeitszahl | Kehrwert (Strom je kWh Wärme) als lineare Regression über die Außentemperatur, Heiztage ab 2 kWh, gewichtet nach Wärme, begrenzt auf 1 … max. gemessener Wert |
 | Strom pro Tag | Wärme / Arbeitszahl |
 
-Werte außerhalb der gemessenen Temperaturen sind extrapoliert (im Diagramm gestrichelt). Für eine Prognose braucht es mindestens 10 Heiztage. Standard sind wie in der Übersicht die letzten 12 kompletten Monate (sofern vorhanden), über Von/Bis lassen sich auch ältere Monate und der laufende Monat wählen. Das Diagramm zeigt +20 bis −15 °C, die Tabelle +15 bis −15 °C in 3-K-Schritten.
+Werte außerhalb der gemessenen Temperaturen sind extrapoliert (im Diagramm gestrichelt). Für eine Prognose braucht es mindestens 10 Heiztage. Standard sind wie in der Übersicht die letzten 12 kompletten Monate (sofern vorhanden), über Von/Bis lassen sich auch ältere Tage und der laufende Monat bis gestern wählen. Das Diagramm zeigt +20 bis −15 °C, die Tabelle +15 bis −15 °C in 3-K-Schritten.
 
 ## Energieausweis
 

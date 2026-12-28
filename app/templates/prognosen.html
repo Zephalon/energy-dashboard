@@ -5,11 +5,11 @@
 {{ site_header('views.forecast_page') }}
 
 <main class="{{ page_main }}">
-  {% if months %}
+  {% if selected %}
   <section class="space-y-4">
-    {{ section_title('Heizenergie nach Außentemperatur', span) }}
+    {{ section_title('Heizenergie nach Außentemperatur', selected.label) }}
 
-    {{ range_form('views.forecast_page', months, range_from, range_to, presets) }}
+    {{ range_form('views.forecast_page', selected, bounds, presets) }}
 
     {% if model %}
     <div class="grid gap-4 md:grid-cols-3">
@@ -55,7 +55,7 @@
 
   {% if year %}
   <section class="space-y-4">
-    {{ section_title('Typisches Jahr nach Monaten', 'Modell ' ~ span ~ ' · Wetterjahre ' ~ year.span) }}
+    {{ section_title('Typisches Jahr nach Monaten', 'Modell ' ~ selected.label ~ ' · Wetterjahre ' ~ year.span) }}
     <div class="grid gap-4 md:grid-cols-2">
       {% for c in year_stats %}{{ stat_card(c) }}{% endfor %}
     </div>
@@ -75,7 +75,7 @@
     <p>Arbeitszahl Heizen: Wärme / Strom je Heiztag (mindestens {{ min_heat_kwh }} kWh Heizwärme), ohne Warmwasser. Kennlinie: Der Strombedarf je kWh Wärme (Kehrwert der Arbeitszahl) steigt linear mit sinkender Außentemperatur, gewichtet nach Wärmemenge; die Arbeitszahl flacht dadurch bei Kälte ab, statt linear weiter zu fallen. Begrenzt auf 1 bis zur besten gemessenen Arbeitszahl. Ein Heizstab oder Bivalenzpunkt unterhalb der gemessenen Temperaturen ist nicht abgebildet.</p>
     <p>Gestrichelt bzw. grau: außerhalb der gemessenen Temperaturen, extrapoliert.</p>
     {% if year %}
-    <p>Typisches Jahr: Modelle aus den Messtagen im gewählten Zeitraum ({{ span }}), angewendet auf die DWD-Wetterjahre {{ year.span }}. Heizung: Heizkennlinie × DWD-Tagesmittel, Mittel der Jahre. Warmwasser: Tagesmittel der Messtage, gleichmäßig auf die Monate verteilt. Ohne Kühlung.</p>
+    <p>Typisches Jahr: Modelle aus den Messtagen im gewählten Zeitraum ({{ selected.label }}), angewendet auf die DWD-Wetterjahre {{ year.span }}. Heizung: Heizkennlinie × DWD-Tagesmittel, Mittel der Jahre. Warmwasser: Tagesmittel der Messtage, gleichmäßig auf die Monate verteilt. Ohne Kühlung.</p>
     {% if year.pv_model %}<p>PV-Erzeugung: Ertragsfaktor × DWD-Globalstrahlung {{ year.span }}, Mittel der Jahre. Der Faktor (kWh PV je kWh/m²) wird je Messmonat mit mindestens {{ pv_min_days }} Tagen bestimmt und hängt vom Sonnenstand ab, weil geneigte Module bei tiefer Sonne mehr Licht fangen als die waagerechte Messfläche. Zwischen den Messmonaten interpoliert, außerhalb davon gilt der Faktor des nächstgelegenen Messmonats.</p>{% endif %}
     {% endif %}
   </footer>

@@ -87,12 +87,10 @@
 </nav>
 {% endmacro %}
 
-{# months: list of metrics.Period, values are YYYY-MM keys #}
-{% macro month_select(name, label, months, selected) %}
+{# Day picker; value and bounds (metrics.DateRange) are dates #}
+{% macro date_input(name, label, value, bounds) %}
 {% call labeled(label) %}
-  <select name="{{ name }}" class="mt-1 block tabular-nums {{ field }}">
-    {% for m in months %}<option value="{{ m.key }}" {% if m.key == selected %}selected{% endif %}>{{ m.label }}</option>{% endfor %}
-  </select>
+  <input type="date" name="{{ name }}" value="{{ value }}" min="{{ bounds.first }}" max="{{ bounds.last }}" required class="mt-1 block tabular-nums {{ field }}">
 {% endcall %}
 {% endmacro %}
 
@@ -122,13 +120,14 @@
 </h2>
 {% endmacro %}
 
-{# Period selection: one-click presets (options of link_group) and a free month range (needs range.js) #}
-{% macro range_form(endpoint, months, range_from, range_to, presets) %}
+{# Period selection: one-click presets (options of link_group) and free days (needs range.js).
+   selected: the shown metrics.DateRange, bounds: the selectable one #}
+{% macro range_form(endpoint, selected, bounds, presets) %}
 <div class="flex flex-wrap items-end gap-x-8 gap-y-4">
   {{ link_group('Schnellauswahl Zeitraum', presets) }}
-  <form method="get" action="{{ url_for(endpoint) }}" data-range-form class="flex flex-wrap items-end gap-3" aria-label="Zeitraum nach Monaten">
-    {{ month_select('from', 'Von', months, range_from) }}
-    {{ month_select('to', 'Bis', months, range_to) }}
+  <form method="get" action="{{ url_for(endpoint) }}" data-range-form class="flex flex-wrap items-end gap-3" aria-label="Zeitraum nach Tagen">
+    {{ date_input('from', 'Von', selected.first, bounds) }}
+    {{ date_input('to', 'Bis', selected.last, bounds) }}
     {{ button('Anzeigen', primary=True) }}
   </form>
 </div>
@@ -338,9 +337,12 @@
 </svg>
 {% endmacro %}
 
-{% macro row(label, values, groups, title='') %}
+{# href: optional link of the label #}
+{% macro row(label, values, groups, title='', href=none) %}
 <tr class="border-t border-slate-200">
-  <th scope="row" class="p-2 text-left font-medium whitespace-nowrap" {% if title %}title="{{ title }}"{% endif %}>{{ label }}</th>
+  <th scope="row" class="p-2 text-left font-medium whitespace-nowrap" {% if title %}title="{{ title }}"{% endif %}>
+    {%- if href %}<a href="{{ href }}" class="row-link">{{ label }}</a>{% else %}{{ label }}{% endif -%}
+  </th>
   {% for group in groups %}
     {% for col in group.columns %}
       <td class="p-2 text-right tabular-nums whitespace-nowrap {{ 'border-l border-slate-200' if loop.first }}">{{ values.get(col.key) | fmt(col.kind) }}</td>

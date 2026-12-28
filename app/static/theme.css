@@ -290,14 +290,17 @@ thead th,
   background: var(--ob-cyan);
 }
 
-:is(input, select):focus { border-color: var(--ob-cyan); }
+input:focus { border-color: var(--ob-cyan); }
 
 /* Rajdhani has no tabular figures: columns of numbers get the mono face so digits line up */
-:is(td, tbody th, select).tabular-nums { font-family: "Share Tech Mono", ui-monospace, monospace; }
+:is(td, tbody th, input).tabular-nums { font-family: "Share Tech Mono", ui-monospace, monospace; }
 
 thead th { letter-spacing: 0.06em; } /* tighter than other labels, the wide table needs the room */
 thead tr:first-child th[colspan] { color: var(--ob-bright); }
 tbody tr:hover > * { background: rgb(111 211 227 / 0.08); }
+/* Month in a table row that opens its days */
+.row-link { text-decoration: underline dotted var(--ob-dim); text-underline-offset: 0.3em; }
+.row-link:hover { color: var(--ob-cyan); }
 tfoot {
   color: var(--ob-cream);
   border-top: 2px solid var(--ob-dim);

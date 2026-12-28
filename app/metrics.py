@@ -11,6 +11,7 @@ from . import plants
 MONTH_KEY = re.compile(r"\d{4}-(0[1-9]|1[0-2])")  # YYYY-MM
 DEFAULT_MONTHS = 12  # default range: the latest n complete months with data
 RECENT_DAYS = 30  # quick selection: the latest n days before today
+TABLE_MAX_DAYS = 60  # ranges up to n days are listed day by day in the table, longer ones by month
 DAILY_MAX_MONTHS = 3  # ranges up to n months preselect the daily chart view
 SAX_KEYS = ("pv", "grid_import", "grid_export", "bat_charge", "bat_discharge")
 HEAT_MODES = ("heating", "dhw")  # modes that produce heat; cooling is excluded from heat and COP
@@ -165,6 +166,58 @@ def charts(weather: bool, normals: bool = True, plant_keys: tuple[str, ...] = ()
     )
 
 
+def count_label(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+@dataclass(frozen=True)
+class DateRange:
+    """Selected days, both ends included"""
+
+    first: date
+    last: date
+
+    @property
+    def iso(self) -> tuple[str, str]:
+        return self.first.isoformat(), self.last.isoformat()
+
+    @property
+    def days(self) -> int:
+        return (self.last - self.first).days + 1
+
+    @property
+    def _month_keys(self) -> tuple[str, str]:
+        first, last = self.iso
+        return first[:7], last[:7]
+
+    @property
+    def is_months(self) -> bool:
+        """Whether the range consists of complete calendar months"""
+        return self == month_days(*self._month_keys)
+
+    @property
+    def label(self) -> str:
+        """MM.YYYY–MM.YYYY for complete months, else DD.MM.YYYY–DD.MM.YYYY; a single month or day only once"""
+        ends = map(month_label, self._month_keys) if self.is_months else map(day_label, self.iso)
+        return "–".join(dict.fromkeys(ends))
+
+    @property
+    def size(self) -> str:
+        """Length in months or days, fitting the label"""
+        if self.is_months:
+            n = (self.last.year - self.first.year) * 12 + self.last.month - self.first.month + 1
+            return count_label(n, "Monat", "Monate")
+        return count_label(self.days, "Tag", "Tage")
+
+    def clamp(self, bounds: DateRange) -> DateRange:
+        first, last = (min(max(day, bounds.first), bounds.last) for day in (self.first, self.last))
+        return DateRange(first, last)
+
+    def month(self, key: str) -> DateRange:
+        """The part of the month key (YYYY-MM) within the range"""
+        return month_days(key, key).clamp(self)
+
+
 @dataclass
 class Period:
     key: str  # YYYY-MM
@@ -180,7 +233,7 @@ class Selection:
     total: dict[str, float | None]
     months: list[Period]  # newest first
     days: dict[str, int]  # source -> days with data
-    span: str  # label of the period
+    range: DateRange
 
 
 @dataclass(frozen=True)
@@ -253,20 +306,14 @@ def derive(raw: dict[str, float]) -> dict[str, float | None]:
         cop=_ratio(hp_heat, hp_el_heat),
         hp_share=_ratio(hp_el, house),
         autarky=1 - import_share if import_share is not None else None,
-        # without any yield nothing was used either: 0, not a gap in the charts
-        self_use=(_ratio(pv - grid_export, pv) or 0.0) if pv is not None and grid_export is not None else None,
+        # without any yield nothing was given away either: 100 %, not a gap in the charts
+        self_use=(_ratio(pv - grid_export, pv) if pv else 1.0) if pv is not None and grid_export is not None else None,
     )
     return values
 
 
 def _coverage(days: dict[str, int], labels: dict[str, str]) -> str:
-    return " · ".join(f"{labels.get(s, s)}: {n} Tage" for s, n in sorted(days.items()))
-
-
-def span_label(start: str, end: str) -> str:
-    """YYYY-MM keys -> MM.YYYY or MM.YYYY–MM.YYYY"""
-    first, last = month_label(start), month_label(end)
-    return first if first == last else f"{first}–{last}"
+    return " · ".join(f"{labels.get(s, s)}: {count_label(n, 'Tag', 'Tage')}" for s, n in sorted(days.items()))
 
 
 def day_label(key: str) -> str:
@@ -281,14 +328,11 @@ def month_label(key: str) -> str:
     return f"{m}.{y}"
 
 
-def part_label(key: str, first: date, last: date) -> str:
-    """Label of the part of month key (YYYY-MM) within first..last: MM.YYYY if complete, else DD.–DD.MM.YYYY"""
-    month = month_days(key, key)
-    start, end = max(first, month[0]), min(last, month[1])
-    if (start, end) == month:
-        return month_label(key)
-    days = f"{start:%d}." if start == end else f"{start:%d}.–{end:%d}."
-    return days + month_label(key)
+def part_label(part: DateRange) -> str:
+    """Label of (a part of) one month: MM.YYYY if complete, else DD.–DD.MM.YYYY"""
+    if part.is_months or part.days == 1:
+        return part.label
+    return f"{part.first:%d}.–{day_label(part.iso[1])}"
 
 
 def _add(target: dict, source: dict) -> None:
@@ -301,11 +345,11 @@ def build_months(
     coverage: dict[str, dict[str, int]],
     labels: dict[str, str],
     display_from: str = DISPLAY_FROM,
-    period: tuple[date, date] | None = None,
+    within: DateRange | None = None,
 ) -> list[Period]:
     """All months from display_from on, newest first.
 
-    period: (first, last) day if totals cover only these days, so the labels of cut months name them.
+    within: the days covered by totals if limited, so the labels of cut months name them.
     """
     months = []
     for key in sorted(totals, reverse=True):
@@ -313,52 +357,63 @@ def build_months(
             continue
         raw = with_heat_fallback(totals[key])
         days = coverage.get(key, {})
-        label = part_label(key, *period) if period else month_label(key)
+        label = part_label(within.month(key)) if within else month_label(key)
         months.append(Period(key, derive(raw), raw, days, _coverage(days, labels), label))
     return months
 
 
-def default_range(keys: list[str], current: str) -> tuple[str, str]:
+def default_range(keys: list[str], current: str) -> DateRange:
     """Latest DEFAULT_MONTHS complete months (before the running month `current`, YYYY-MM).
 
     Falls back to all months if none is complete yet. keys: newest first.
     """
     complete = [k for k in keys if k < current] or keys
-    return complete[min(DEFAULT_MONTHS, len(complete)) - 1], complete[0]
+    return month_days(complete[min(DEFAULT_MONTHS, len(complete)) - 1], complete[0])
 
 
-def resolve_range(keys: list[str], start: str | None, end: str | None, default: tuple[str, str]) -> tuple[str, str]:
-    """Validate a requested range: invalid bounds fall back to the default, others are clamped and ordered."""
-    oldest, newest = keys[-1], keys[0]
-
-    def clamp(value: str | None, fallback: str) -> str:
-        return min(max(value, oldest), newest) if value and MONTH_KEY.fullmatch(value) else fallback
-
-    start, end = clamp(start, default[0]), clamp(end, default[1])
-    return (end, start) if start > end else (start, end)
+def recent_range(today: date) -> DateRange:
+    """The RECENT_DAYS days before the running (incomplete) day"""
+    return DateRange(today - timedelta(days=RECENT_DAYS), today - timedelta(days=1))
 
 
-def recent_period(today: date) -> tuple[date, date]:
-    """First and last of the RECENT_DAYS days before the running (incomplete) day"""
-    return today - timedelta(days=RECENT_DAYS), today - timedelta(days=1)
+def selectable_range(keys: list[str], today: date) -> DateRange:
+    """From the first month with data to yesterday, the running day is incomplete. keys: newest first."""
+    first = date.fromisoformat(f"{keys[-1]}-01")
+    return DateRange(first, max(first, today - timedelta(days=1)))
 
 
-def select(months: list[Period], start: str, end: str, span: str = "") -> Selection:
-    """span: label of the period, default: the months from start to end"""
-    picked = [m for m in months if start <= m.key <= end]
+def _parse_bound(value: str | None, last: bool) -> date | None:
+    """YYYY-MM-DD, or YYYY-MM for the first or last day of a month; None if invalid"""
+    try:
+        if value and MONTH_KEY.fullmatch(value):
+            month = month_days(value, value)
+            return month.last if last else month.first
+        return date.fromisoformat(value or "")
+    except ValueError:
+        return None
+
+
+def resolve_range(bounds: DateRange, start: str | None, end: str | None, default: DateRange) -> DateRange:
+    """Validate a requested range: invalid ends fall back to the default, others are clamped and ordered."""
+    first = _parse_bound(start, last=False) or default.first
+    last = _parse_bound(end, last=True) or default.last
+    return DateRange(min(first, last), max(first, last)).clamp(bounds)
+
+
+def select(months: list[Period], selected: DateRange) -> Selection:
+    """months: built from the selected days only"""
     raw: dict[str, float] = {}
     days: dict[str, int] = {}
-    for m in picked:
+    for m in months:
         _add(raw, m.raw)
         _add(days, m.days)
-    return Selection(derive(raw), picked, days, span or span_label(picked[-1].key, picked[0].key))
+    return Selection(derive(raw), months, days, selected)
 
 
-def month_days(start: str, end: str) -> tuple[date, date]:
-    """YYYY-MM keys -> first day of start, last day of end"""
-    first = date.fromisoformat(f"{start}-01")
+def month_days(start: str, end: str) -> DateRange:
+    """YYYY-MM keys -> first day of start to last day of end"""
     y, m = map(int, end.split("-"))
-    return first, date(y, m, calendar.monthrange(y, m)[1])
+    return DateRange(date.fromisoformat(f"{start}-01"), date(y, m, calendar.monthrange(y, m)[1]))
 
 
 Rows = list[dict[str, float | None]]
@@ -525,9 +580,9 @@ def range_stats(
             Stat("Wärme erzeugt", _scale(t.get("hp_heat"), 1 / area_m2), "dec", "kWh/m²"),
         ), "Summe im Zeitraum, Heizen + Warmwasser, ohne Kühlung"))
 
-    basis = [f"{days or 0} Tage", selection.span]
+    basis = [count_label(days or 0, "Tag", "Tage"), selection.range.label]
     if hp_days is not None and hp_days != days:
-        basis.append(f"Wärmepumpe: {hp_days} Tage")
+        basis.append(f"Wärmepumpe: {count_label(hp_days, 'Tag', 'Tage')}")
     if area_m2:
         basis.append(f"{fmt(area_m2)} m²")
     if price:
