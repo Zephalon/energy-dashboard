@@ -46,7 +46,7 @@ app/
   sync.py              Sync mit Max-Alter pro Quelle + Datei-Lock
   bridge.py            MQTT-Brücke: Live-Werte von Wärmepumpe und Akku, nimmt auf Wunsch Befehle an
   control.py           Befehle der Brücke mit festen Grenzen
-  battery.py           Akkuwerte der Brücke: Modbus zuerst, SAX-Cloud füllt Lücken
+  battery.py           Akkuwerte der Brücke: Modbus zuerst, SAX-Cloud füllt Lücken, Leistungen nie gemischt
   automation.py        Automatiken der Brücke: Warmwasser nach Solarertrag, Räume wärmer bei Solarüberschuss
   metrics.py           Monatsaggregation, abgeleitete Kennzahlen, Spalten- und Chartdefinition
   views.py             Übersicht (/), Prognosen (/prognosen), Energieausweis (/energieausweis) und Sync-Endpoint (/sync)
@@ -192,17 +192,20 @@ Mit `SAX_MODBUS_HOST` (IP-Adresse des Speichers im Heimnetz) liest die Brücke z
 
 **Modbus geht immer vor.** Was der Speicher dort nicht liefert, ergänzt die SAX-Cloud, sofern `SAX_EMAIL`, `SAX_PASSWORD` und `SAX_SERIAL` gesetzt sind. `sources` nennt zu jedem Wert die Herkunft.
 
+**Ausnahme: PV, Netz und Akku kommen immer aus derselben Quelle.** Liefert Modbus kein `pv_power`, stammen alle drei Leistungen aus der letzten Cloud-Meldung. Gemischt lägen die Messwerte bis zu einer halben Minute auseinander, und der Hausverbrauch wäre bei wechselnder Sonne um Tausende Watt falsch. Dafür sind die Leistungen bis zu anderthalb Minuten alt (`cloud_updated`). Fehlt die Cloud, bleiben Netz und Akku per Modbus, `pv_power` und `house_power` entfallen.
+
 | Werte | Modbus | Cloud |
 | --- | --- | --- |
-| `soc`, `battery_power`, `grid_power`, `status` | jede Firmware | Ersatz, wenn der Speicher nicht antwortet |
+| `soc`, `status` | jede Firmware | Ersatz, wenn der Speicher nicht antwortet |
+| `battery_power`, `grid_power` | jede Firmware | Vorrang, solange auch `pv_power` von hier kommt |
 | `pv_power` | erweitert, mit Smartmeter ADW200 | jede Minute (`SAX_LIVE_MINUTES`) |
 | `errors` (Liste, leer = alles in Ordnung) | erweitert | ja |
 | `temperature`, `cell_voltage_mv`, `capacity_wh`, `charge_available`, `discharge_available`, `soc_min`, `soc_max`, `grid_frequency`, `grid_power_l1` bis `l3`, `firmware` | erweitert | nein |
 | `cycles` | nein | ja, mit PV per Modbus nur noch stündlich |
 
 - Leistungen in W, positiv = Fluss ins Haus (Netzbezug, Akku entladen). `pv_power` ist der Messwert des Speichers.
-- `house_power` ist der Hausverbrauch: PV + Netz + Akku. Ein größeres `SAX_LIVE_MINUTES` macht ihn ungenauer, weil PV dann älter ist als die anderen Werte. Anlagen, die der Speicher nicht misst (etwa Balkonkraftwerke), fehlen in `pv_power` und lassen den Hausverbrauch zu klein erscheinen. Dann ihre Leistung zu `pv_power` addieren und den Hausverbrauch neu berechnen, weil `house_power` nie unter 0 fällt.
-- `updated` ist die Zeit der Modbus-Abfrage, `cloud_updated` die letzte Meldung des Speichers an die Cloud (beide UTC). Fehlt `updated`, antwortet der Speicher nicht per Modbus.
+- `house_power` ist der Hausverbrauch: PV + Netz + Akku. Ein größeres `SAX_LIVE_MINUTES` macht ihn nur älter, nicht ungenauer. Anlagen, die der Speicher nicht misst (etwa Balkonkraftwerke), fehlen in `pv_power` und lassen den Hausverbrauch zu klein erscheinen. Dann ihre Leistung zu `pv_power` addieren und den Hausverbrauch neu berechnen, weil `house_power` nie unter 0 fällt.
+- `updated` ist die Zeit der Modbus-Abfrage, `cloud_updated` die letzte Meldung des Speichers an die Cloud (beide UTC). Cloud-Werte verfallen fünf Abfrageabstände nach dieser Meldung. Fehlt `updated`, antwortet der Speicher nicht per Modbus.
 - Die Brücke hält eine einzige Modbus-Verbindung offen, weil der Speicher beendete Verbindungen auf seiner Seite nicht schließt. Aus demselben Grund `manage.py battery` nicht in einer Schleife aufrufen.
 - „Erweitert“ heißt: Firmware ab Master V61 / Gateway V54 und `SAX_MODBUS_EXTENDED=true`. Updates gibt es beim SAX-Kundendienst. Vorher ausgeschaltet lassen, weil ältere Speicher auf diese Abfrage nicht antworten.
 
